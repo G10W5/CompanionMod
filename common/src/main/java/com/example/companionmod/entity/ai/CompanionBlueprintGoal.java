@@ -9,6 +9,7 @@ import com.example.companionmod.entity.CompanionProtection;
 import com.example.companionmod.entity.task.BuildJob;
 import com.example.companionmod.world.BuildSources;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -262,7 +263,15 @@ public class CompanionBlueprintGoal extends Goal {
             if (!CompanionProtection.canModify(level, mob, pos)) return BuildRunner.Inspect.PROTECTED;
             List<LivingEntity> inside = level.getEntitiesOfClass(LivingEntity.class, new AABB(pos));
             if (!inside.isEmpty()) {
-                if (inside.contains(mob)) relocate(pos);                         // never entomb ourselves
+                // PILLAR JUMP: if WE are the obstruction (feet exactly in this cell, firm floor below, room
+                // above), place it anyway and step up onto it - what a player does. Without this the cell was
+                // ENTITY-blocked forever by the builder himself: he hops onto the wall top (a future cell), then
+                // "misses" that block because he is standing in it (user report: "he teleports in blocks where he
+                // cant place... he's physically blocking them").
+                if (inside.contains(mob)) {
+                    if (canPillarJump(pos, ws)) return BuildRunner.Inspect.FREE;
+                    relocate(pos);                                               // never entomb ourselves
+                }
                 return BuildRunner.Inspect.ENTITY;
             }
             return BuildRunner.Inspect.FREE;
@@ -310,8 +319,11 @@ public class CompanionBlueprintGoal extends Goal {
         public void place(int x, int y, int z, Blk want) {
             BlockState ws = state(want);
             if (ws == null) return;
-            level.setBlock(new BlockPos(x, y, z), ws, 3);
+            BlockPos pos = new BlockPos(x, y, z);
+            boolean steppedOn = pos.equals(mob.blockPosition());                 // we are standing in the cell
+            level.setBlock(pos, ws, 3);
             mob.swing(InteractionHand.MAIN_HAND);
+            if (steppedOn) hopTo(pos.above());                                   // pillar jump: rise onto it
         }
     }
 
@@ -333,14 +345,31 @@ public class CompanionBlueprintGoal extends Goal {
     }
 
     private void hopTo(BlockPos p) {
+        if (!passable(p) || !passable(p.above())) {                              // changed since it was chosen
+            mob.getNavigation().moveTo(p.getX() + 0.5, p.getY(), p.getZ() + 0.5, 1.2);
+            return;
+        }
         mob.getNavigation().stop();
         mob.setPos(p.getX() + 0.5, p.getY(), p.getZ() + 0.5);                    // 26.1-CHECK: Entity.setPos(double,double,double)
         mob.setDeltaMovement(Vec3.ZERO);
     }
 
     private void relocate(BlockPos around) {
-        BlockPos s = findStand(around);
+        BlockPos s = findStand(around, mob.blockPosition());
         if (s != null) hopTo(s);
+    }
+
+    /**
+     * Pillar jump: our feet are exactly in {@code pos}, the floor under it is solid, the block we would be
+     * standing on is tall enough to step onto, and the two blocks above are free - so the block can be placed
+     * under us and we can immediately step up onto it.
+     */
+    private boolean canPillarJump(BlockPos pos, BlockState wanted) {
+        if (!pos.equals(mob.blockPosition())) return false;
+        BlockPos below = pos.below();
+        if (passable(below) || !level.getFluidState(below).isEmpty()) return false;
+        if (wanted.getCollisionShape(level, pos).max(Direction.Axis.Y) < 0.9) return false;  // not a floor
+        return passable(pos.above()) && passable(pos.above(2));
     }
 
     /**
@@ -350,15 +379,22 @@ public class CompanionBlueprintGoal extends Goal {
      * for a tower above standing height: the only supported spots up there are the top of the ring below, which
      * IS a future cell - which is exactly why he "couldn't reach up" and never hopped (the hop only fired when
      * a stand spot existed). RELAXED drops the cell filters (cell positions are still ranked lower): standing on
-     * the just-placed ring is the correct builder behaviour, and if a future block lands on him, McEnv.inspect
-     * relocates him out before placing.</p>
+     * the just-placed ring is the correct builder behaviour, and when a future block lands on him the pillar jump
+     * above fills that cell and steps him up.</p>
+     *
+     * <p>The target cell itself and the cell we already occupy are NEVER candidates: hopping into the very block
+     * we are about to place is what made him "physically block" it and miss it (user report).</p>
      */
     private BlockPos findStand(BlockPos target) {
-        BlockPos strict = findStand(target, true);
-        return strict != null ? strict : findStand(target, false);
+        return findStand(target, null);
     }
 
-    private BlockPos findStand(BlockPos target, boolean strict) {
+    private BlockPos findStand(BlockPos target, BlockPos exclude) {
+        BlockPos strict = findStand(target, true, exclude);
+        return strict != null ? strict : findStand(target, false, exclude);
+    }
+
+    private BlockPos findStand(BlockPos target, boolean strict, BlockPos exclude) {
         Set<Long> cells = mob.blueprint().cells;
         BlockPos best = null;
         double bestScore = Double.MAX_VALUE;
@@ -366,6 +402,8 @@ public class CompanionBlueprintGoal extends Goal {
             for (int dx = -3; dx <= 3; dx++) {
                 for (int dz = -3; dz <= 3; dz++) {
                     BlockPos c = target.offset(dx, dy, dz);
+                    if (c.equals(target)) continue;                              // never stand in the cell we fill
+                    if (exclude != null && (c.equals(exclude) || c.equals(exclude.above()))) continue;
                     if (strict && (cells.contains(c.asLong()) || cells.contains(c.above().asLong()))) continue;
                     if (!passable(c) || !passable(c.above())) continue;
                     BlockPos below = c.below();
