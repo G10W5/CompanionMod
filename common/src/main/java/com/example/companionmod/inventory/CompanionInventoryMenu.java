@@ -12,16 +12,22 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.equipment.Equippable;
 
 /**
- * The companion's 35-slot bag: 4 armor slots, 4 tool slots and 27 storage slots, plus the player's
- * inventory. The server menu wraps the companion's live container; the client menu (created from the
- * {@link MenuType} supplier) uses a synced shadow container. Armor/tool row changes are mirrored onto
- * the companion's equipment slots by {@link CompanionEntity#refreshEquipment()}.
+ * The companion's 41-slot player-layout inventory: 4 armor slots, 1 offhand slot, 27 main inventory
+ * slots, and 9 hotbar slots, followed by the viewing player's own 36 slots.
+ *
+ * <p>Menu slot indices: {@code 0..3} armor, {@code 4} offhand, {@code 5..31} main, {@code 32..40}
+ * hotbar, {@code 41..76} player inventory.</p>
  */
 public class CompanionInventoryMenu extends AbstractContainerMenu {
-    public static final int SIZE = CompanionEntity.SIZE;          // 35
+    public static final int SIZE = CompanionEntity.SIZE;          // 41
+    private static final int MENU_ARMOR_START = 0;
+    private static final int MENU_OFFHAND_SLOT = 4;
+    private static final int MENU_MAIN_START = 5;
+    private static final int MENU_HOTBAR_START = 32;
     private static final int PLAYER_SLOTS = 36;
 
     private final Container storage;
@@ -42,21 +48,24 @@ public class CompanionInventoryMenu extends AbstractContainerMenu {
         this.storage = storage;
         this.companion = companion;
 
-        // Row 1 (y 28): armor [0..3] + gap + tools [4..7]
+        // Row 1 (y 26): armor [36..39] + gap + offhand [40]
         for (int i = 0; i < 4; i++) {
-            addSlot(new ArmorSlot(storage, i, 8 + i * 18, 28, CompanionEntity.ARMOR_SLOTS[i]));
+            addSlot(new ArmorSlot(storage, CompanionEntity.ARMOR_START + i, 8 + i * 18, 26, CompanionEntity.ARMOR_SLOTS[i]));
         }
-        for (int i = 0; i < 4; i++) {
-            addSlot(new ToolSlot(storage, CompanionEntity.TOOL_START + i, 98 + i * 18, 28));
-        }
-        // Rows 2-4 (y 55, 73, 91): main storage [8..34] - the bag grew from 18 to 27 slots (third row)
+        addSlot(new Slot(storage, CompanionEntity.OFFHAND_SLOT, 152, 26));
+
+        // Rows 2-4 (y 53, 71, 89): main inventory [9..35]
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
-                addSlot(new Slot(storage, CompanionEntity.MAIN_START + row * 9 + col, 8 + col * 18, 55 + row * 18));
+                addSlot(new Slot(storage, CompanionEntity.MAIN_START + row * 9 + col, 8 + col * 18, 53 + row * 18));
             }
         }
-        // Player inventory + hotbar (shifted down 18px for the new storage row)
-        addStandardInventorySlots(playerInventory, 8, 130);
+        // Row 5 (y 111): hotbar [0..8]
+        for (int col = 0; col < 9; col++) {
+            addSlot(new Slot(storage, CompanionEntity.HOTBAR_START + col, 8 + col * 18, 111));
+        }
+        // Player inventory + hotbar
+        addStandardInventorySlots(playerInventory, 8, 142);
     }
 
     @Override
@@ -87,24 +96,31 @@ public class CompanionInventoryMenu extends AbstractContainerMenu {
         ItemStack stack = slot.getItem();
         rest = stack.copy();
         if (index < SIZE) {
-            // companion storage -> player
+            // companion -> player
             if (!moveItemStackTo(stack, SIZE, SIZE + PLAYER_SLOTS, true)) return ItemStack.EMPTY;
         } else {
-            // player -> companion storage (armor row first, then tools, then storage)
+            // player -> companion (armor -> offhand shield -> hotbar tools -> main / hotbar)
             EquipmentSlot equipSlot = armorSlotFor(stack);
             if (equipSlot != null) {
-                int target = CompanionEntity.ARMOR_START + armorIndex(equipSlot);
+                int target = MENU_ARMOR_START + armorIndex(equipSlot);
                 if (!moveItemStackTo(stack, target, target + 1, false)
-                        && !moveItemStackTo(stack, CompanionEntity.MAIN_START, CompanionEntity.MAIN_START + CompanionEntity.MAIN_SIZE, false)) {
+                        && !moveItemStackTo(stack, MENU_MAIN_START, MENU_MAIN_START + CompanionEntity.MAIN_SIZE, false)
+                        && !moveItemStackTo(stack, MENU_HOTBAR_START, SIZE, false)) {
+                    return ItemStack.EMPTY;
+                }
+            } else if (stack.is(Items.SHIELD)) {
+                if (!moveItemStackTo(stack, MENU_OFFHAND_SLOT, MENU_OFFHAND_SLOT + 1, false)
+                        && !moveItemStackTo(stack, MENU_HOTBAR_START, SIZE, false)
+                        && !moveItemStackTo(stack, MENU_MAIN_START, MENU_MAIN_START + CompanionEntity.MAIN_SIZE, false)) {
                     return ItemStack.EMPTY;
                 }
             } else if (CompanionTools.isDedicatedTool(stack)) {
-                int target = CompanionTools.dedicatedSlot(stack);
-                if (!moveItemStackTo(stack, target, target + 1, false)
-                        && !moveItemStackTo(stack, CompanionEntity.MAIN_START, CompanionEntity.MAIN_START + CompanionEntity.MAIN_SIZE, false)) {
+                if (!moveItemStackTo(stack, MENU_HOTBAR_START, SIZE, false)
+                        && !moveItemStackTo(stack, MENU_MAIN_START, MENU_MAIN_START + CompanionEntity.MAIN_SIZE, false)) {
                     return ItemStack.EMPTY;
                 }
-            } else if (!moveItemStackTo(stack, CompanionEntity.MAIN_START, CompanionEntity.MAIN_START + CompanionEntity.MAIN_SIZE, false)) {
+            } else if (!moveItemStackTo(stack, MENU_MAIN_START, MENU_MAIN_START + CompanionEntity.MAIN_SIZE, false)
+                    && !moveItemStackTo(stack, MENU_HOTBAR_START, SIZE, false)) {
                 return ItemStack.EMPTY;
             }
         }
@@ -147,17 +163,4 @@ public class CompanionInventoryMenu extends AbstractContainerMenu {
             return e != null && e.slot() == slot;
         }
     }
-
-    /** Any tool slot accepts any item: a "weapon" can be an axe, a pickaxe, whatever the player wants there. */
-    private static class ToolSlot extends Slot {
-        ToolSlot(Container container, int index, int x, int y) {
-            super(container, index, x, y);
-        }
-
-        @Override
-        public boolean mayPlace(ItemStack stack) {
-            return !stack.isEmpty();          // dedicated tools still auto-route here on shift-click; anything may sit in any slot
-        }
-    }
 }
-

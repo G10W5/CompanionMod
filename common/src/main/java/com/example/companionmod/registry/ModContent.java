@@ -9,6 +9,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
@@ -31,6 +32,7 @@ public final class ModContent {
     private static final ResourceKey<Block> BLOCK_KEY = ResourceKey.create(Registries.BLOCK, CompanionMod.id("shrine_core"));
     private static final ResourceKey<Item> ITEM_KEY = ResourceKey.create(Registries.ITEM, CompanionMod.id("shrine_core"));
     private static final ResourceKey<EntityType<?>> ENTITY_KEY = ResourceKey.create(Registries.ENTITY_TYPE, CompanionMod.id("companion"));
+    private static final ResourceKey<TicketType> TICKET_KEY = ResourceKey.create(Registries.TICKET_TYPE, CompanionMod.id("companion"));
 
     /** One block, 3D model (assets/.../models/block/shrine_core.json). Unbreakable in survival: the shrine is the mod's anchor. */
     public static final Block SHRINE_CORE = new CompanionShrineBlock(
@@ -45,6 +47,10 @@ public final class ModContent {
             .sized(0.6f, 1.8f).eyeHeight(1.62f).clientTrackingRange(10)
             .build(ENTITY_KEY);
 
+    public static final TicketType COMPANION_TICKET = new TicketType(
+            TicketType.NO_TIMEOUT,
+            TicketType.FLAG_PERSIST | TicketType.FLAG_LOADING | TicketType.FLAG_SIMULATION | TicketType.FLAG_KEEP_DIMENSION_ACTIVE);
+
     private static final ResourceKey<MenuType<?>> MENU_KEY = ResourceKey.create(Registries.MENU, CompanionMod.id("companion_inventory"));
     /** The supplier is the client-side factory (shadow container); the server creates menus with the entity directly. */
     public static final MenuType<CompanionInventoryMenu> COMPANION_INV_MENU = new MenuType<>(
@@ -56,6 +62,7 @@ public final class ModContent {
     public static net.minecraft.resources.Identifier itemId() { return ITEM_KEY.identifier(); }
     public static net.minecraft.resources.Identifier entityId() { return ENTITY_KEY.identifier(); }
     public static net.minecraft.resources.Identifier menuId() { return MENU_KEY.identifier(); }
+    public static net.minecraft.resources.Identifier ticketId() { return TICKET_KEY.identifier(); }
 
     /**
      * Finds the player's loaded companion. The world registry gives its UUID, so this is an O(1) lookup per level

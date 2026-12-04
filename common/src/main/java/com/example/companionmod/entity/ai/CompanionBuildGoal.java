@@ -110,8 +110,8 @@ public class CompanionBuildGoal extends Goal {
                 return;
             }
             mob.getNavigation().stop();
-            mob.swing(InteractionHand.MAIN_HAND);
-            level.setBlock(pos, s.block().defaultBlockState(), 3);
+            com.example.companionmod.entity.actor.PlayerActor.placeBlueprintState(
+                    level, mob, pos, s.block().defaultBlockState(), false);
             index++;
         }
         mob.speak(blocked > 0 ? "Build finished, but " + blocked + " spots are protected." : "Build finished!");
@@ -181,7 +181,7 @@ public class CompanionBuildGoal extends Goal {
 
     /** Removes exactly one matching item from the bag and returns it (EMPTY when there is none). */
     private ItemStack takeFromBag(Item item) {
-        for (int i = CompanionEntity.MAIN_START; i < CompanionEntity.MAIN_START + CompanionEntity.MAIN_SIZE; i++) {
+        for (int i = 0; i < CompanionEntity.INV_SIZE; i++) {
             ItemStack s = mob.storage().getItem(i);
             if (!s.isEmpty() && s.getItem() == item) return mob.storage().removeItem(i, 1);
         }

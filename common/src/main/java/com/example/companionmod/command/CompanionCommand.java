@@ -11,13 +11,14 @@ public enum CompanionCommand {
     FISH, COOK, FIGHT, FLEE, HIDE, SEEK, FIND, SEARCH, TRACK, HUNT,
     SEEK_BLOCK, SET_NAME, REVIVE, PLAN,
     REMEMBER, FORGET, SET_SKIN, FEMININE, MASCULINE, PLANT, SURFACE,
-    CHUNKS;   // settings toggle: force-load the chunks around the companion (not a gameplay intent)
+    CHUNKS,    // settings toggle: force-load the chunks around the companion (not a gameplay intent)
+    AUTONOMY;  // settings toggle: server-side autonomous idle drive
 
-    /** False for appearance/UI/memory/revive packets: they are not a new gameplay intent and must not pause or cancel a plan. */
+    /** False for appearance/UI/memory/revive/settings packets: they are not a new gameplay intent and must not pause or cancel a plan. */
     public boolean interruptsPlanning() {
         return switch (this) {
             case NONE, PLAN, CONTINUE, INVENTORY, SET_NAME, SET_SKIN, FEMININE, MASCULINE,
-                    REMEMBER, FORGET, REVIVE, CHUNKS -> false;
+                    REMEMBER, FORGET, REVIVE, CHUNKS, AUTONOMY -> false;
             default -> true;
         };
     }
@@ -89,8 +90,9 @@ public enum CompanionCommand {
             case "feminine": case "female": case "feminine_model": return FEMININE;
             case "masculine": case "male": case "masculine_model": return MASCULINE;
             case "revive": case "revive_me": case "rescue": case "help_me": return REVIVE;
-            case "plan": case "goal": case "autonomy": return PLAN;
+            case "plan": case "goal": return PLAN;
             case "chunks": case "chunk": case "force_chunks": case "force_load_chunks": case "keep_chunks_loaded": return CHUNKS;
+            case "autonomy": case "auto": case "set_autonomy": case "autonomy_mode": return AUTONOMY;
             default: return NONE;
         }
     }

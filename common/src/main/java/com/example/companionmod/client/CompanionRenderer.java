@@ -172,13 +172,14 @@ public class CompanionRenderer extends HumanoidMobRenderer<CompanionEntity, Comp
         }
     }
 
-    /** Lays the companion flat while it is crawling (downed), exactly like AvatarRenderer does for swimming players. */
+    /** Lays the companion flat while crawling or swimming, matching AvatarRenderer's water pitch tilt. */
     @Override
     protected void setupRotations(CompanionRenderState state, PoseStack poseStack, float age, float yHeadRot) {
         super.setupRotations(state, poseStack, age, yHeadRot);
         float swim = state.swimAmount;
         if (swim > 0.001f) {
-            poseStack.mulPose(Axis.XP.rotationDegrees(Mth.lerp(swim, 0f, -90f)));
+            float targetPitch = state.isInWater ? -90.0f - state.xRot : -90.0f;
+            poseStack.mulPose(Axis.XP.rotationDegrees(Mth.lerp(swim, 0f, targetPitch)));
             if (state.isVisuallySwimming) poseStack.translate(0.0f, -1.0f, 0.3f);
         }
     }

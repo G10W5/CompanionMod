@@ -157,6 +157,7 @@ public final class CompanionRadialScreen extends Screen {
                         cfg.autonomyEnabled ? Items.LIME_DYE : Items.GRAY_DYE, () -> {
                             cfg.autonomyEnabled = !cfg.autonomyEnabled;
                             cfg.save(ClientVoice.configFile());
+                            ClientVoice.send("autonomy", "", cfg.autonomyEnabled ? "on" : "off");
                         }),
                 custom("Cancel Plan", "Stop the current goal", Items.BARRIER, CompanionAutonomy::cancelPlan))));
         e.add(sub("More", "Skin, persona, settings", Items.NAME_TAG, List.of(

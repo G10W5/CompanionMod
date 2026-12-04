@@ -1,7 +1,9 @@
 package com.example.companionmod.entity;
 
 import com.example.companionmod.command.CompanionCommand;
+import com.example.companionmod.entity.actor.PlayerActor;
 import com.example.companionmod.entity.ai.CompanionBuildGoal;
+import com.example.companionmod.entity.ai.CompanionDoorAndGateGoal;
 import com.example.companionmod.entity.ai.CompanionFarmGoal;
 import com.example.companionmod.entity.ai.CompanionFollowGoal;
 import com.example.companionmod.entity.ai.CompanionMeleeGoal;
@@ -11,14 +13,30 @@ import com.example.companionmod.entity.ai.CompanionPickupGoal;
 import com.example.companionmod.entity.ai.CompanionPlantGoal;
 import com.example.companionmod.entity.ai.CompanionSeekBlockGoal;
 import com.example.companionmod.entity.ai.CompanionSitGoal;
+import com.example.companionmod.entity.ai.CompanionSkillGoal;
 import com.example.companionmod.entity.ai.CompanionTargetGoal;
 import com.example.companionmod.entity.ai.CompanionWanderGoal;
+import com.example.companionmod.entity.brain.BrainRules;
+import com.example.companionmod.entity.brain.CompanionBrain;
+import com.example.companionmod.entity.movement.CompanionLocomotion;
+import com.example.companionmod.entity.movement.CompanionLookController;
+import com.example.companionmod.entity.movement.CompanionNavigation;
+import com.example.companionmod.entity.movement.MovementRules;
+import com.example.companionmod.entity.movement.ObstacleSkills;
 import com.example.companionmod.entity.plan.CompanionPlanner;
+import com.example.companionmod.entity.skill.CompanionSkill;
+import com.example.companionmod.entity.skill.CraftSkill;
+import com.example.companionmod.entity.skill.EquipBestSkill;
+import com.example.companionmod.entity.skill.SkillResult;
+import com.example.companionmod.entity.skill.SleepSkill;
+import com.example.companionmod.entity.skill.SmeltSkill;
 import com.example.companionmod.entity.task.MineTask;
 import com.example.companionmod.entity.task.BuildJob;
 import com.example.companionmod.inventory.CompanionInventoryMenu;
+import com.example.companionmod.world.CompanionChunkTickets;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -27,7 +45,11 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import com.example.companionmod.world.CompanionRegistry;
 import net.minecraft.server.level.ServerLevel;
@@ -46,18 +68,20 @@ import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.ai.goal.FloatGoal;
-import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
-import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
-import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
-import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.food.FoodData;
+import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.pathfinder.PathType;
+import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.Vec3;
@@ -72,14 +96,14 @@ import java.util.UUID;
 /**
  * A player-shaped companion owned by one player.
  * State: MoveMode (what its legs do) x Stance (what it fights). Orders arrive through {@link #applyCommand}.
- * Everything gameplay-related runs server-side; synced data (MoveMode/Stance/Owner/Skin/Feminine/Speech/Injured)
+ * Everything gameplay-related runs server-side; synced data (MoveMode/Stance/Owner/Skin/Feminine/Speech/Injured/Food)
  * is read by the client renderer, HUD and goals.
  *
- * <p>Inventory: 35 slots (4 armor, 4 tools, 27 storage) in one {@link SimpleContainer}. Armor and the first
- * tool are mirrored onto the equipment slots so they render and actually protect/heal... protect the companion.
+ * <p>Inventory: 41-slot player layout (0..8 hotbar, 9..35 main, 36..39 armor, 40 offhand) in one
+ * {@link SimpleContainer}. Armor, selected hotbar slot, and offhand mirror onto equipment slots.</p>
  *
  * <p>Downed state: lethal damage converts into an injured crawl (Mojang's swimming pose). The companion cannot
- * act; the player revives it by holding left mouse button on it for 3 seconds. It bleeds out after 60 s.
+ * act; the player revives it by holding left mouse button on it for 3 seconds. It bleeds out after 60 s.</p>
  */
 public class CompanionEntity extends PathfinderMob implements com.example.companionmod.entity.plan.PlanActions {
     public enum MoveMode { FOLLOW, STAY, SIT, PATROL, WANDER }
@@ -99,6 +123,9 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     private static final EntityDataAccessor<Integer> DATA_INJURED = SynchedEntityData.defineId(CompanionEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Float> DATA_REVIVE = SynchedEntityData.defineId(CompanionEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Integer> DATA_INJURED_LEFT = SynchedEntityData.defineId(CompanionEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> DATA_FOOD = SynchedEntityData.defineId(CompanionEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> DATA_AUTONOMY = SynchedEntityData.defineId(CompanionEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> DATA_DRIVE = SynchedEntityData.defineId(CompanionEntity.class, EntityDataSerializers.INT);
     private LivingEntity lastTargetSeen;      // combat chaining: our target as of the previous tick
     private int lastKillAt = -1000;           // when it died: chooseTarget chains to the next enemy for ~10 s
 
@@ -121,16 +148,21 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
 
     public static final EquipmentSlot[] ARMOR_SLOTS = { EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET };
 
-    // Storage layout: 0-3 armor, 4-7 tools, 8-25 main (18 slots).
-    public static final int SIZE = 35, ARMOR_START = 0, TOOL_START = 4, MAIN_START = 8, MAIN_SIZE = 27;
+    // 41-slot player layout: 0..8 hotbar, 9..35 main, 36..39 armor, 40 offhand.
+    public static final int HOTBAR_START = CompanionInventoryMigration.HOTBAR_START;
+    public static final int HOTBAR_SIZE  = CompanionInventoryMigration.HOTBAR_SIZE;
+    public static final int MAIN_START   = CompanionInventoryMigration.MAIN_START;
+    public static final int MAIN_SIZE    = CompanionInventoryMigration.MAIN_SIZE;
+    public static final int INV_SIZE     = CompanionInventoryMigration.INV_SIZE;
+    public static final int ARMOR_START  = CompanionInventoryMigration.ARMOR_START;
+    public static final int OFFHAND_SLOT = CompanionInventoryMigration.OFFHAND_SLOT;
+    public static final int SIZE         = CompanionInventoryMigration.SIZE;
 
     private UUID ownerUuid;
     private LivingEntity forcedTarget;
     private int forcedTargetUntil;
-    // Force-load toggle (settings): keeps the 3x3 chunk area around the companion loaded so he keeps working
-    // when the player is far away. Server-side state; released on toggle-off, task stop and entity removal.
-    private boolean forceChunks;
-    private final java.util.Set<Long> forcedChunks = new java.util.HashSet<>();
+    // Persisted per-companion chunk ticket: keeps its own chunk ticking even while the owner is offline.
+    private boolean keepChunkLoaded = true;
     // Autonomous roadblock recovery (see tick()): pause -> 5 s -> try another way, capped and budget-resetting.
     private int autoResumeAtTick = -1;
     private int autoResumeCount;
@@ -159,8 +191,17 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     private boolean pickupWasEnabled;   // transient: was the user's pickup toggle on before the current order
     private boolean pickupRequested;
 
-    // Inventory: armor row, tool row, main storage.
+    // 41-slot player-layout inventory.
     private final SimpleContainer storage = new SimpleContainer(SIZE);
+
+    // Player hunger / survival state.
+    private final FoodData foodData = new FoodData();
+    private float foodExhaustion;
+    private int foodTickTimer;
+    private int lastSyncedFood = 20;
+    private double lastMoveX, lastMoveZ;
+    private boolean moveTracked;
+    private int crossDimTicks;
 
     // Downed / revive state.
     private boolean forceDeath;              // set when the revive timer runs out: this death is real
@@ -173,6 +214,12 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
 
     // AI plan executor (the model never runs anything itself; it only returns validated plan data).
     private final CompanionPlanner planner = new CompanionPlanner();
+    private final CompanionBrain brain = new CompanionBrain(this);
+    private final CompanionLocomotion locomotion = new CompanionLocomotion(this);
+    private CompanionLookController companionLook;
+    private CompanionSkill activeSkill;
+    private boolean activeSkillAutonomous;
+    private SkillResult lastSkillResult;
     private boolean applyingPlanStep;
     private boolean registryChecked;
 
@@ -180,27 +227,152 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     private long farmUntil, fishUntil, plantUntil;
     private String plantFilter = "";
     private String buildSchematic = "";
-    private int selectedToolSlot = 0;          // which tool slot is held in the main hand
+    private int selectedHotbarSlot = 0;        // 0..8: held main-hand slot
+    private int hotbarBeforeEating = -1;
     private int targetSinceTick;               // when the current automatic target was acquired
     private long lastOuchTick;                 // hurt chatter throttle
     private long lastNoToolNudge;              // "give me a tool" throttle
     private long lastGoalInactiveLog;          // "task assigned but goal dormant" warning throttle
     private String lastPlanJson = "";          // last plan, so "continue" can resume it
 
+    private static final EntityDimensions SWIMMING_DIMENSIONS =
+            EntityDimensions.scalable(0.6f, 0.6f).withEyeHeight(0.4f);
+
     public CompanionEntity(EntityType<? extends CompanionEntity> type, Level level) {
         super(type, level);
+        this.companionLook = new CompanionLookController(this);
+        this.lookControl = this.companionLook;
         setPersistenceRequired();
-        if (getNavigation() instanceof GroundPathNavigation nav) {
+        setPathfindingMalus(PathType.LAVA, -1.0f);
+        setPathfindingMalus(PathType.FIRE, -1.0f);
+        setPathfindingMalus(PathType.FIRE_IN_NEIGHBOR, 16.0f);
+        setPathfindingMalus(PathType.DAMAGING, -1.0f);
+        setPathfindingMalus(PathType.DAMAGING_IN_NEIGHBOR, 8.0f);
+        setPathfindingMalus(PathType.POWDER_SNOW, 8.0f);
+        setPathfindingMalus(PathType.WATER, 4.0f);
+        setPathfindingMalus(PathType.WATER_BORDER, 0.0f);
+        setPathfindingMalus(PathType.DOOR_WOOD_CLOSED, 0.0f);
+        if (getNavigation() instanceof CompanionNavigation nav) {
             nav.setCanOpenDoors(true);
             nav.setCanFloat(true);
         }
     }
 
+    public CompanionLookController companionLook() {
+        if (companionLook == null) {
+            companionLook = new CompanionLookController(this);
+            this.lookControl = companionLook;
+        }
+        return companionLook;
+    }
+
+    public CompanionBrain brain() { return brain; }
+    public boolean plannerActive() { return planner.active(); }
+    public boolean hasExplicitActiveSkill() { return activeSkill != null && !activeSkillAutonomous; }
+    public boolean isActiveSkillAutonomous() { return activeSkill != null && activeSkillAutonomous; }
+    public boolean canStandUpSafely() { return wouldNotSuffocateAtTargetPose(Pose.STANDING); }
+
+    public void startSkill(CompanionSkill skill) {
+        if (skill == null || isInjured()) return;
+        clearActiveSkill();
+        this.activeSkill = skill;
+        this.activeSkillAutonomous = false;
+        getNavigation().stop();
+    }
+
+    public void startIdleSkill(CompanionSkill skill) {
+        if (skill == null || isInjured() || activeSkill != null) return;
+        this.activeSkill = skill;
+        this.activeSkillAutonomous = true;
+        getNavigation().stop();
+    }
+
+    public CompanionSkill activeSkill() { return activeSkill; }
+    public SkillResult lastSkillResult() { return lastSkillResult; }
+
+    public void clearActiveSkill() {
+        if (activeSkill != null && level() instanceof ServerLevel sl) {
+            activeSkill.stop(sl, this);
+        }
+        activeSkill = null;
+        activeSkillAutonomous = false;
+    }
+
+    public void finishActiveSkill(SkillResult res) {
+        boolean wasAuto = this.activeSkillAutonomous;
+        this.lastSkillResult = res;
+        this.activeSkill = null;
+        this.activeSkillAutonomous = false;
+        if (res == null || wasAuto) return;
+        if (res.succeeded() && !res.reason().isBlank()) {
+            speak(res.reason());
+        } else if (res.failed()) {
+            String msg = switch (res.reason()) {
+                case "unknown_recipe" -> "I don't know how to craft that.";
+                case "missing_ingredients" -> "I don't have the materials to craft that.";
+                case "need_crafting_table" -> "I need a crafting table nearby for that.";
+                case "no_furnace" -> "I don't see a furnace nearby.";
+                case "nothing_to_smelt" -> "I have nothing to smelt or cook.";
+                case "no_fuel" -> "I'm out of fuel for the furnace.";
+                case "furnace_busy" -> "The furnace is busy right now.";
+                case "not_night" -> "I can only sleep at night or during a storm.";
+                case "monsters_nearby" -> "I can't sleep now, there are monsters nearby.";
+                case "bed_occupied", "no_bed" -> "I don't see a free bed nearby.";
+                case "no_chest" -> "I don't see a chest nearby.";
+                case "chest_full" -> "That chest is full.";
+                case "bag_full" -> "My bag is full.";
+                default -> "";
+            };
+            if (!msg.isBlank()) speak(msg);
+        }
+    }
+
+    @Override
+    protected EntityDimensions getDefaultDimensions(Pose pose) {
+        if (pose == Pose.SWIMMING) return SWIMMING_DIMENSIONS;
+        return super.getDefaultDimensions(pose);
+    }
+
+    @Override
+    public void updateSwimming() {
+        if (level().isClientSide()) return;
+        if (isInjured() || isSleeping() || isSitting() || !isInWater()) {
+            if (isSwimming()) setSwimming(false);
+        }
+    }
+
+    @Override
+    public void travel(Vec3 travelVector) {
+        if (this.isSwimming() && !this.isPassenger()) {
+            double lookY = this.getLookAngle().y;
+            double lerp = lookY < -0.2 ? 0.085 : 0.06;
+            if (lookY <= 0.0 || this.jumping
+                    || !this.level().getFluidState(BlockPos.containing(this.getX(), this.getY() + 1.0 - 0.1, this.getZ())).isEmpty()) {
+                Vec3 dm = this.getDeltaMovement();
+                this.setDeltaMovement(dm.add(0.0, (lookY - dm.y) * lerp, 0.0));
+            }
+        }
+        super.travel(travelVector);
+    }
+
+    @Override
+    protected PathNavigation createNavigation(Level level) {
+        return new CompanionNavigation(this, level);
+    }
+
+    @Override
+    public int getMaxFallDistance() {
+        return MovementRules.SAFE_FALL_DISTANCE;
+    }
+
     public static AttributeSupplier.Builder createAttributes() {
         return PathfinderMob.createMobAttributes()
-                .add(Attributes.MAX_HEALTH, 30.0)
+                .add(Attributes.MAX_HEALTH, 20.0)
                 .add(Attributes.MOVEMENT_SPEED, 0.3)
                 .add(Attributes.ATTACK_DAMAGE, 2.0)   // weapon modifiers add on top
+                .add(Attributes.ATTACK_SPEED, 4.0)    // player base attack speed
+                .add(Attributes.BLOCK_INTERACTION_RANGE, PlayerActor.BLOCK_REACH)
+                .add(Attributes.ENTITY_INTERACTION_RANGE, 3.0)
                 .add(Attributes.FOLLOW_RANGE, 32.0)
                 .add(Attributes.ARMOR, 0.0);
     }
@@ -209,12 +381,12 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
 
     @Override
     protected void registerGoals() {
-        goalSelector.addGoal(0, new FloatGoal(this));
         goalSelector.addGoal(1, new CompanionSitGoal(this));
-        goalSelector.addGoal(1, new OpenDoorGoal(this, true));   // villager-style: open wooden doors on the path, close behind
-        goalSelector.addGoal(2, new CompanionMeleeGoal(this, 1.25, true));   // + creeper hit-and-run (attack - retreat - attack)
+        goalSelector.addGoal(1, new CompanionDoorAndGateGoal(this));
+        goalSelector.addGoal(2, new CompanionMeleeGoal(this, 1.25, true));
         seekGoal = new com.example.companionmod.entity.ai.CompanionSeekBlockGoal(this);
         goalSelector.addGoal(2, seekGoal);                           // explicit "find diamonds" pre-empts walking
+        goalSelector.addGoal(3, new CompanionSkillGoal(this));
         goalSelector.addGoal(3, new com.example.companionmod.entity.ai.CompanionBlueprintGoal(this));   // beats farm/wander/patrol (4)
         goalSelector.addGoal(3, new CompanionPickupGoal(this));      // explicit "pick this up" pre-empts walking
         goalSelector.addGoal(4, new CompanionFarmGoal(this));
@@ -224,8 +396,6 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         goalSelector.addGoal(4, new CompanionPatrolGoal(this));
         goalSelector.addGoal(4, new CompanionWanderGoal(this));
         goalSelector.addGoal(5, new CompanionFollowGoal(this, 1.1, 4.0, 2.0, 24.0));
-        goalSelector.addGoal(6, new LookAtPlayerGoal(this, Player.class, 8.0f));
-        goalSelector.addGoal(7, new RandomLookAroundGoal(this));
         targetSelector.addGoal(1, new CompanionTargetGoal(this));
     }
 
@@ -246,6 +416,9 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         builder.define(DATA_INJURED, 0);
         builder.define(DATA_REVIVE, 0.0f);
         builder.define(DATA_INJURED_LEFT, 0);
+        builder.define(DATA_FOOD, 20);
+        builder.define(DATA_AUTONOMY, 0);
+        builder.define(DATA_DRIVE, BrainRules.Drive.STANDBY.ordinal());
     }
 
     @Override
@@ -260,7 +433,14 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         out.putString("PickupFilter", pickupFilter);
         mineTask.save(out);
         blueprint.save(out);
+        out.putInt("StorageVersion", CompanionInventoryMigration.CURRENT_VERSION);
+        out.putInt("SelectedSlot", selectedHotbarSlot);
         out.store("Storage", ItemStack.OPTIONAL_CODEC.listOf(), storage.getItems());
+        foodData.addAdditionalSaveData(out);
+        out.putFloat("FoodExhaustion", foodExhaustion);
+        out.putInt("FoodTickTimer", foodTickTimer);
+        out.putBoolean("KeepChunkLoaded", keepChunkLoaded);
+        out.putBoolean("Autonomy", isAutonomyEnabled());
         out.putBoolean("Injured", isInjured());
         out.putInt("InjuredLeft", injuredLeftTicks);
         out.putFloat("Revive", reviveProgress);
@@ -282,11 +462,21 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         pickupFilter = in.getStringOr("PickupFilter", "");
         mineTask.load(in);
         blueprint.load(in);
+        int storageVersion = in.getIntOr("StorageVersion", 1);
         in.read("Storage", ItemStack.OPTIONAL_CODEC.listOf()).ifPresent(list -> {
-            for (int i = 0; i < Math.min(list.size(), storage.getContainerSize()); i++) {
-                storage.setItem(i, list.get(i));
+            List<ItemStack> migrated = CompanionInventoryMigration.migrate(list, storageVersion, ItemStack.EMPTY);
+            for (int i = 0; i < SIZE; i++) {
+                storage.setItem(i, migrated.get(i));
             }
         });
+        selectedHotbarSlot = Math.floorMod(in.getIntOr("SelectedSlot", 0), HOTBAR_SIZE);
+        foodData.readAdditionalSaveData(in);
+        foodExhaustion = Math.max(0.0f, in.getFloatOr("FoodExhaustion", 0.0f));
+        foodTickTimer = Math.max(0, in.getIntOr("FoodTickTimer", 0));
+        lastSyncedFood = foodData.getFoodLevel();
+        entityData.set(DATA_FOOD, lastSyncedFood);
+        keepChunkLoaded = in.getBooleanOr("KeepChunkLoaded", true);
+        setAutonomyEnabled(in.getBooleanOr("Autonomy", false));
         boolean injured = in.getBooleanOr("Injured", false);
         injuredLeftTicks = in.getIntOr("InjuredLeft", 0);
         reviveProgress = in.getFloatOr("Revive", 0.0f);
@@ -299,6 +489,64 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         int[] a = in.getIntArray("Anchor").orElse(new int[0]);
         if (a.length == 3) anchor = new BlockPos(a[0], a[1], a[2]);
         refreshEquipment();
+    }
+
+    public boolean isAutonomyEnabled() { return entityData.get(DATA_AUTONOMY) != 0; }
+    public void setAutonomyEnabled(boolean value) { entityData.set(DATA_AUTONOMY, value ? 1 : 0); }
+
+    public BrainRules.Drive currentDrive() {
+        BrainRules.Drive[] values = BrainRules.Drive.values();
+        return values[Math.floorMod(entityData.get(DATA_DRIVE), values.length)];
+    }
+
+    public void syncBrainDrive(BrainRules.Drive drive) {
+        if (drive != null && entityData.get(DATA_DRIVE) != drive.ordinal()) {
+            entityData.set(DATA_DRIVE, drive.ordinal());
+        }
+    }
+
+    public int foodLevel() { return entityData.get(DATA_FOOD); }
+    public FoodData foodData() { return foodData; }
+    public void addFoodExhaustion(float amount) {
+        if (!level().isClientSide() && amount > 0f) {
+            foodExhaustion = Math.min(40.0f, foodExhaustion + amount);
+        }
+    }
+
+    public int selectedHotbarSlot() { return selectedHotbarSlot; }
+    public void setSelectedHotbarSlot(int slot) {
+        selectedHotbarSlot = Math.floorMod(slot, HOTBAR_SIZE);
+        if (!level().isClientSide()) refreshEquipment();
+    }
+    public ItemStack getSelectedHotbarStack() { return storage.getItem(selectedHotbarSlot); }
+    public void setSelectedHotbarStack(ItemStack stack) {
+        storage.setItem(selectedHotbarSlot, stack == null ? ItemStack.EMPTY : stack);
+        storage.setChanged();
+        if (!level().isClientSide() && !isUsingItem()) {
+            setItemSlot(EquipmentSlot.MAINHAND, getSelectedHotbarStack().copy());
+        }
+    }
+
+    /** Ensures {@code sourceSlot} (0..35) sits in the hotbar and selects it, swapping safely if in main storage. */
+    public int selectOrSwapToHotbar(int sourceSlot) {
+        if (sourceSlot < 0 || sourceSlot >= INV_SIZE) return selectedHotbarSlot;
+        if (sourceSlot < HOTBAR_SIZE) {
+            selectedHotbarSlot = sourceSlot;
+            refreshEquipment();
+            return sourceSlot;
+        }
+        int target = -1;
+        for (int i = 0; i < HOTBAR_SIZE; i++) {
+            if (storage.getItem(i).isEmpty()) { target = i; break; }
+        }
+        if (target < 0) target = HOTBAR_SIZE - 1;
+        ItemStack displaced = storage.getItem(target);
+        storage.setItem(target, storage.getItem(sourceSlot));
+        storage.setItem(sourceSlot, displaced);
+        storage.setChanged();
+        selectedHotbarSlot = target;
+        refreshEquipment();
+        return target;
     }
 
     public MoveMode moveMode() { return MoveMode.values()[entityData.get(DATA_MOVE)]; }
@@ -402,25 +650,32 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         if (!applyingPlanStep && cmd.interruptsPlanning()) {
             // One explicit intent at a time: a manual order pauses the AI plan (STOP forgets it entirely).
             planner.notePlayerOrder(tickCount);
+            if (from != null) brain.onExplicitOrder();
         }
         switch (cmd) {
-            case FOLLOW -> { clearSeekBlock(); setMoveMode(MoveMode.FOLLOW); }
-            case STAY, WAIT -> { clearSeekBlock(); setMoveMode(MoveMode.STAY); setAnchor(blockPosition()); getNavigation().stop(); }
-            case SIT -> { clearSeekBlock(); setMoveMode(MoveMode.SIT); getNavigation().stop(); setTarget(null); }
-            case STAND -> { if (isSitting()) setMoveMode(MoveMode.FOLLOW); }
+            case FOLLOW -> { clearSeekBlock(); clearActiveSkill(); if (isSleeping()) stopSleeping(); setMoveMode(MoveMode.FOLLOW); }
+            case STAY, WAIT -> { clearSeekBlock(); clearActiveSkill(); if (isSleeping()) stopSleeping(); setMoveMode(MoveMode.STAY); setAnchor(blockPosition()); getNavigation().stop(); }
+            case SIT -> { clearSeekBlock(); clearActiveSkill(); if (isSleeping()) stopSleeping(); setMoveMode(MoveMode.SIT); getNavigation().stop(); setTarget(null); }
+            case STAND -> { if (isSleeping()) stopSleeping(); if (isSitting()) setMoveMode(MoveMode.FOLLOW); }
             case PATROL -> {
                 clearSeekBlock();
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 setMoveMode(MoveMode.PATROL);
                 setAnchor(from == null ? blockPosition() : from.blockPosition());
                 setPatrolIndex(0);
             }
             case WANDER, EXPLORE, SCOUT -> {
                 clearSeekBlock();
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 setMoveMode(MoveMode.WANDER);
                 setAnchor(from == null ? blockPosition() : from.blockPosition());
             }
             case ATTACK, FIGHT, HUNT -> {
                 clearSeekBlock();
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 if (isSitting()) setMoveMode(MoveMode.FOLLOW);
                 if (stance() == Stance.PASSIVE) setStance(Stance.DEFENSIVE);
                 LivingEntity t = findTarget(from, target);
@@ -431,40 +686,103 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             case DEFENSIVE -> { setStance(Stance.DEFENSIVE); forcedTarget = null; setTarget(null); }
             case PASSIVE -> { setStance(Stance.PASSIVE); forcedTarget = null; setTarget(null); getNavigation().stop(); }
             case COME -> {
+                if (isInjured()) break;
                 clearSeekBlock();
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 if (isSitting()) setMoveMode(MoveMode.FOLLOW);
                 if (from != null) {
-                    // A "come" that is part of a plan (bringing the loot back) walks like a person; only a spoken "come" warps.
-                    if (applyingPlanStep && from.level() == level() && distanceToSqr(from) < 48 * 48) setMoveMode(MoveMode.FOLLOW);
-                    else teleportNear(from);
+                    if (!applyingPlanStep) {
+                        if (from.level() != level()) {
+                            teleportToOwnerDimension(from);
+                        } else {
+                            teleportNear(from);
+                            setAnchor(blockPosition());
+                            if (moveMode() == MoveMode.PATROL || moveMode() == MoveMode.WANDER) {
+                                setMoveMode(MoveMode.FOLLOW);
+                            }
+                        }
+                    } else {
+                        if (from.level() != level()) teleportToOwnerDimension(from);
+                        else if (distanceToSqr(from) < 48 * 48) setMoveMode(MoveMode.FOLLOW);
+                        else {
+                            teleportNear(from);
+                            setAnchor(blockPosition());
+                        }
+                    }
                 }
             }
             case RETREAT, FLEE -> {
                 clearSeekBlock();
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 setStance(Stance.PASSIVE);
                 forcedTarget = null;
                 setTarget(null);
-                if (from != null) teleportNear(from);
+                setMoveMode(MoveMode.FOLLOW);
             }
             case STOP -> { hardStop(); speak("Stopped."); }
             case CHUNKS -> {
-                // Settings toggle (also voicable): force-load the chunks around the companion.
+                // Settings toggle (also voicable): keep the companion's own chunk loaded even while offline.
                 String f = target == null ? "" : target.trim().toLowerCase(java.util.Locale.ROOT);
-                if (f.equals("off") || f.equals("false") || f.equals("0") || f.equals("disable")) forceChunks = false;
-                else if (f.equals("on") || f.equals("true") || f.equals("1") || f.equals("enable")) forceChunks = true;
-                else forceChunks = !forceChunks;
-                if (!forceChunks) releaseForcedChunks();
+                if (f.equals("off") || f.equals("false") || f.equals("0") || f.equals("disable")) keepChunkLoaded = false;
+                else if (f.equals("on") || f.equals("true") || f.equals("1") || f.equals("enable")) keepChunkLoaded = true;
+                else keepChunkLoaded = !keepChunkLoaded;
+                if (level() instanceof ServerLevel sl) {
+                    if (keepChunkLoaded) CompanionChunkTickets.update(sl, getUUID(), chunkPosition());
+                    else CompanionChunkTickets.release(sl, getUUID());
+                }
+            }
+            case AUTONOMY -> {
+                String f = target == null ? "" : target.trim().toLowerCase(java.util.Locale.ROOT);
+                if (f.equals("off") || f.equals("false") || f.equals("0") || f.equals("disable")) setAutonomyEnabled(false);
+                else if (f.equals("on") || f.equals("true") || f.equals("1") || f.equals("enable")) setAutonomyEnabled(true);
+                else setAutonomyEnabled(!isAutonomyEnabled());
             }
             case INVENTORY -> { if (from != null) openInventory(from); }
             case HEAL -> {
-                heal(6.0f);
-                Player owner = getOwner();
-                if (owner != null && owner.distanceToSqr(this) < 144) owner.heal(4.0f);
+                if (!tryStartEating(true)) {
+                    speak(foodData.needsFood() || getHealth() < getMaxHealth()
+                            ? "I don't have any food to heal up."
+                            : "I'm already full and healthy.");
+                }
             }
-            case EQUIP -> equipByName(target == null ? "" : target);
+            case EQUIP -> {
+                String raw = target == null ? "" : target.trim();
+                if (raw.isEmpty() || raw.equalsIgnoreCase("best") || raw.equalsIgnoreCase("armor") || raw.equalsIgnoreCase("gear")) {
+                    clearSeekBlock();
+                    if (isSleeping()) stopSleeping();
+                    startSkill(new EquipBestSkill());
+                } else {
+                    equipByName(raw);
+                }
+            }
+            case CRAFT -> {
+                clearSeekBlock();
+                if (isSleeping()) stopSleeping();
+                setAnchor(blockPosition());
+                startSkill(new CraftSkill(target, 1));
+            }
+            case SMELT, COOK -> {
+                clearSeekBlock();
+                if (isSleeping()) stopSleeping();
+                setAnchor(blockPosition());
+                startSkill(new SmeltSkill(target));
+            }
+            case SLEEP -> {
+                clearSeekBlock();
+                startSkill(new SleepSkill());
+            }
+            case WAKE -> {
+                if (isSleeping()) stopSleeping();
+                clearActiveSkill();
+                speak("I'm awake.");
+            }
             // "pick up this bone" -> walk to the dropped item and store it. "collect wood" (a block, and nothing
             // matching is lying around) -> go mine it instead. Never opens the inventory.
             case PICKUP, LOOT, TAKE -> {
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 String filter = target == null ? "" : target.trim();
                 String id = normalizeBlockId(filter);
                 if (!id.isBlank() && !isPlantId(id) && !anyMatchingDrops(filter)) {   // saplings/flowers are items to pick up, never blocks to break
@@ -478,6 +796,8 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             case DROP, GIVE -> dropOneItem();
             // "find diamonds / coal" -> walk to the nearest matching block and mine it.
             case SEEK_BLOCK, MINE, FIND, SEEK, SEARCH -> {
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 // Optional amount suffix from the Find & Mine screen: "iron_ore:12" -> mine 12 of them.
                 // Only splits when the part after the LAST ':' is pure digits, so namespaced ids like
                 // "aether:zanite_ore" pass through untouched. Blank amount = default want (16, diamonds 6).
@@ -536,6 +856,8 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             }
             case PLANT -> {
                 clearSeekBlock();
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 plantFilter = target == null ? "" : target.toLowerCase(Locale.ROOT).trim().replace("minecraft:", "")
                         .replace(' ', '_').replace("saplings", "sapling");
                 plantUntil = level().getGameTime() + 1200;
@@ -544,6 +866,8 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             }
             case SURFACE -> {
                 clearSeekBlock();
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 mineTask.beginSurface(getDirection().get2DDataValue());
                 setAnchor(blockPosition());
                 getNavigation().stop();
@@ -551,13 +875,19 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             }
             case FARM -> {
                 clearSeekBlock();      // a running mine task has HIGHER goal priority: without this it starved every job order
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 farmUntil = level().getGameTime() + 600; setAnchor(blockPosition()); speak("Farming.");
             }
             case FISH -> {
                 clearSeekBlock();
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 fishUntil = level().getGameTime() + 600; setAnchor(blockPosition()); speak("Going fishing.");
             }
             case BUILD -> {
+                clearActiveSkill();
+                if (isSleeping()) stopSleeping();
                 String raw = target == null ? "" : target.trim();
                 String name = raw.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_\\-]", "_");
                 if (raw.isEmpty()) speak("Build what? Describe it, or open Work > Build.");
@@ -586,6 +916,8 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         planner.cancel();
         lastPlanJson = "";
         clearSeekBlock();
+        clearActiveSkill();
+        if (isSleeping()) stopSleeping();
         finishPickup(false);
         farmUntil = 0;
         plantUntil = 0;
@@ -709,8 +1041,8 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     }
 
     /**
-     * Stores a stack in its real category: matching armor, then the one matching
-     * pickaxe/axe/shovel/sword slot, then general storage. Never displaces gear.
+     * Stores a stack using player-inventory rules: empty matching armor slot first, empty offhand for
+     * shields, then stack across hotbar + main inventory, then empty hotbar, then empty main slots.
      */
     public ItemStack store(ItemStack stack) {
         if (stack.isEmpty()) return stack;
@@ -725,33 +1057,41 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 return ItemStack.EMPTY;
             }
         }
-        int toolSlot = CompanionTools.dedicatedSlot(rest);
-        if (toolSlot >= 0 && storage.getItem(toolSlot).isEmpty()) {
-            storage.setItem(toolSlot, rest.split(rest.getCount()));
+        if (rest.is(Items.SHIELD) && storage.getItem(OFFHAND_SLOT).isEmpty()) {
+            storage.setItem(OFFHAND_SLOT, rest.split(rest.getCount()));
             storage.setChanged();
             refreshEquipment();
             return ItemStack.EMPTY;
         }
-        ItemStack left = insertMain(rest);
+        ItemStack left = insertInventory(rest);
         storage.setChanged();
         refreshEquipment();
         return left;
     }
 
-    private ItemStack insertMain(ItemStack stack) {
+    private ItemStack insertInventory(ItemStack stack) {
         ItemStack rest = stack.copy();
-        for (int i = MAIN_START; i < MAIN_START + MAIN_SIZE && !rest.isEmpty(); i++) {
+        for (int i = 0; i < INV_SIZE && !rest.isEmpty(); i++) {
             ItemStack in = storage.getItem(i);
-            if (in.isEmpty()) {
-                int count = Math.min(rest.getCount(), rest.getMaxStackSize());
-                storage.setItem(i, rest.split(count));
-            } else if (ItemStack.isSameItemSameComponents(in, rest)) {
+            if (!in.isEmpty() && ItemStack.isSameItemSameComponents(in, rest)) {
                 int space = Math.min(in.getMaxStackSize(), storage.getMaxStackSize()) - in.getCount();
                 if (space > 0) {
                     int count = Math.min(space, rest.getCount());
                     in.grow(count);
                     rest.shrink(count);
                 }
+            }
+        }
+        for (int i = HOTBAR_START; i < HOTBAR_START + HOTBAR_SIZE && !rest.isEmpty(); i++) {
+            if (storage.getItem(i).isEmpty()) {
+                int count = Math.min(rest.getCount(), rest.getMaxStackSize());
+                storage.setItem(i, rest.split(count));
+            }
+        }
+        for (int i = MAIN_START; i < MAIN_START + MAIN_SIZE && !rest.isEmpty(); i++) {
+            if (storage.getItem(i).isEmpty()) {
+                int count = Math.min(rest.getCount(), rest.getMaxStackSize());
+                storage.setItem(i, rest.split(count));
             }
         }
         return rest;
@@ -786,26 +1126,9 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         }
     }
 
-    /** Migrates legacy/misplaced items without deleting, dropping or overwriting anything. */
-    private void normalizeToolSlots() {
-        for (int offset = 0; offset < 4; offset++) {
-            int slot = TOOL_START + offset;
-            ItemStack stack = storage.getItem(slot);
-            if (stack.isEmpty() || CompanionTools.dedicatedSlot(stack) == slot) continue;
-            int correct = CompanionTools.dedicatedSlot(stack);
-            if (correct >= 0 && storage.getItem(correct).isEmpty()) {
-                storage.setItem(slot, ItemStack.EMPTY);   // move into its free dedicated slot
-                storage.setItem(correct, stack);
-            }
-            // otherwise leave it where the player put it: tool slots are universal now
-        }
-        storage.setChanged();
-    }
-
-    /** Mirrors armor and the deliberately selected tool onto real equipment slots. */
+    /** Mirrors armor, the selected hotbar slot, and offhand onto real equipment slots. */
     public void refreshEquipment() {
         if (level().isClientSide()) return;
-        normalizeToolSlots();
         for (int i = 0; i < ARMOR_SLOTS.length; i++) {
             EquipmentSlot slot = ARMOR_SLOTS[i];
             ItemStack want = storage.getItem(ARMOR_START + i);
@@ -814,17 +1137,13 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 if (!ItemStack.matches(current, want)) setItemSlot(slot, want.copy());
             } else if (!current.isEmpty()) setItemSlot(slot, ItemStack.EMPTY);
         }
-        // Tool slots are universal now: hold whatever the player put there, regardless of item family.
-        if (selectedToolSlot >= 0 && selectedToolSlot < 4 && storage.getItem(TOOL_START + selectedToolSlot).isEmpty()) {
-            selectedToolSlot = -1;
+        // Never replace hand stacks mid-use, or LivingEntity.completeUsingItem() cancels eating.
+        if (!isUsingItem()) {
+            ItemStack main = storage.getItem(Math.floorMod(selectedHotbarSlot, HOTBAR_SIZE));
+            if (!ItemStack.matches(getMainHandItem(), main)) setItemSlot(EquipmentSlot.MAINHAND, main.copy());
+            ItemStack off = storage.getItem(OFFHAND_SLOT);
+            if (!ItemStack.matches(getOffhandItem(), off)) setItemSlot(EquipmentSlot.OFFHAND, off.copy());
         }
-        if (selectedToolSlot < 0) {
-            for (int i = 0; i < 4; i++) {
-                if (!storage.getItem(TOOL_START + i).isEmpty()) { selectedToolSlot = i; break; }
-            }
-        }
-        ItemStack tool = selectedToolSlot >= 0 ? storage.getItem(TOOL_START + selectedToolSlot) : ItemStack.EMPTY;
-        if (!ItemStack.matches(getMainHandItem(), tool)) setItemSlot(EquipmentSlot.MAINHAND, tool.copy());
     }
 
     private static int armorSlotIndex(EquipmentSlot slot) {
@@ -859,6 +1178,8 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
 
     /** Lethal damage converts into the downed state instead of death (first time only). */
     private void injure(DamageSource source) {
+        stopUsingItem();
+        hotbarBeforeEating = -1;
         this.injurySource = source;
         this.injuredLeftTicks = 20 * REVIVE_SECONDS;
         this.reviveProgress = 0f;
@@ -870,6 +1191,8 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         forcedTarget = null;
         setTarget(null);
         clearSeekBlock();
+        clearActiveSkill();
+        if (isSleeping()) stopSleeping();
         pickupRequested = false;
         pickupFilter = "";
         setPickupEnabled(false);
@@ -893,6 +1216,11 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         entityData.set(DATA_INJURED_LEFT, 0);
         reviveProgress = 0f;
         setHealth(getMaxHealth());
+        if (foodData.getFoodLevel() < 6) {
+            foodData.setFoodLevel(6);
+            lastSyncedFood = 6;
+            entityData.set(DATA_FOOD, 6);
+        }
         setPose(Pose.STANDING);
         speak("Thanks, I'm back on my feet!");
     }
@@ -943,9 +1271,10 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     /** Explicit amount from the goal text ("bring me 12 iron ore"): overrides the default 16 (diamonds 6). */
     @Override public void planSeekCount(int count) { if (count > 0) mineTask.want = Math.min(64, count); }
     @Override public boolean planPlantActive() { return plantUntil > level().getGameTime(); }
+    @Override public boolean planSkillActive() { return activeSkill != null; }
     @Override public boolean planPickupActive() { return isPickupRequested() || isPickupEnabled(); }
     @Override public boolean planFighting() { LivingEntity t = getTarget(); return t != null && t.isAlive(); }
-    @Override public boolean planPaused() { return isInjured(); }
+    @Override public boolean planPaused() { return BrainRules.shouldPausePlanForDrive(brain.currentDrive()); }
     @Override public boolean planPlayerHold() { return isSitting() || moveMode() == MoveMode.STAY; }
 
     // ------------------------------------------------------------------ targeting (called by CompanionTargetGoal)
@@ -1063,24 +1392,9 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     }
 
     private void equipBestWeapon() {
+        if (isUsingItem()) return;
         int sword = CompanionTools.bestSwordIndex(storage);
-        if (sword >= 0) selectTool(sword);
-    }
-
-    /** Moves a storage tool into only its matching row slot, swapping safely if occupied. */
-    private void selectTool(int sourceSlot) {
-        if (sourceSlot < 0) return;
-        ItemStack selected = storage.getItem(sourceSlot);
-        int dedicated = CompanionTools.dedicatedSlot(selected);
-        if (dedicated < 0) return;
-        if (sourceSlot != dedicated) {
-            ItemStack displaced = storage.getItem(dedicated);
-            storage.setItem(dedicated, selected.copy());
-            storage.setItem(sourceSlot, displaced.copy());
-        }
-        selectedToolSlot = dedicated - TOOL_START;
-        storage.setChanged();
-        refreshEquipment();
+        if (sword >= 0) selectOrSwapToHotbar(sword);
     }
 
     /**
@@ -1090,7 +1404,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
      * (no-target claims only, every 2 s) let every aggro'd zombie walk straight past the companion to the player.
      * Their own retargeting still wins whenever a fight changes, and a downed/resting companion is left alone.
      */
-    private void aggroMonsters() {
+    public void aggroMonsters() {
         if (isInjured() || isSitting() || stance() == Stance.PASSIVE) return;
         if (!(level() instanceof ServerLevel level)) return;
         Player owner = getOwner();
@@ -1125,39 +1439,13 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     }
 
     /** Settings state (client syncs the config value through the CHUNKS command). */
-    public boolean forceChunks() { return forceChunks; }
+    public boolean forceChunks() { return keepChunkLoaded; }
 
-    /**
-     * Force-loads the 3x3 chunk area around the companion while the toggle is on, and releases chunks he has
-     * moved away from. Vanilla's setChunkForced keeps chunks ticking (AI, mobs, block updates) exactly like
-     * a player standing there - without it the companion freezes the moment the player walks out of range.
-     */
-    private void updateForcedChunks() {
+    /** Keeps the companion's chunk entity-ticking via a persisted custom TicketType. */
+    private void updateChunkTicket() {
         if (!(level() instanceof ServerLevel level)) return;
-        if (!forceChunks) {
-            releaseForcedChunks();
-            return;
-        }
-        int cx = blockPosition().getX() >> 4, cz = blockPosition().getZ() >> 4;
-        java.util.Set<Long> wanted = new java.util.HashSet<>();
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) wanted.add(chunkKey(cx + dx, cz + dz));
-        }
-        for (java.util.Iterator<Long> it = forcedChunks.iterator(); it.hasNext(); ) {
-            long key = it.next();
-            if (!wanted.contains(key)) { level.setChunkForced((int) (key >> 32), (int) key, false); it.remove(); }
-        }
-        for (long key : wanted) {
-            if (forcedChunks.add(key)) level.setChunkForced((int) (key >> 32), (int) key, true);
-        }
-    }
-
-    private void releaseForcedChunks() {
-        if (forcedChunks.isEmpty()) return;
-        if (level() instanceof ServerLevel level) {
-            for (long key : forcedChunks) level.setChunkForced((int) (key >> 32), (int) key, false);
-        }
-        forcedChunks.clear();
+        if (keepChunkLoaded) CompanionChunkTickets.update(level, getUUID(), chunkPosition());
+        else CompanionChunkTickets.release(level, getUUID());
     }
 
     /** Farthest recent trail position at least 5 blocks away: the 'backtrack' destination, or null. */
@@ -1179,20 +1467,24 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         speak(line);
     }
 
-    private static long chunkKey(int cx, int cz) { return ((long) cx << 32) | (cz & 0xFFFFFFFFL); }
-
     @Override
     public void remove(net.minecraft.world.entity.Entity.RemovalReason reason) {
-        releaseForcedChunks();                    // never leave chunks force-loaded after the companion is gone
+        // Release ONLY on permanent removal or dimension change; UNLOADED_TO_CHUNK preserves the persisted ticket.
+        if ((reason.shouldDestroy() || reason == RemovalReason.CHANGED_DIMENSION)
+                && level() instanceof ServerLevel sl) {
+            CompanionChunkTickets.release(sl, getUUID());
+        }
         super.remove(reason);
     }
 
     /** Uses block tags plus actual destroy speed, then immediately syncs the held stack. */
     public void equipBestToolFor(net.minecraft.world.level.block.state.BlockState state) {
+        if (isUsingItem()) return;
         int bestSlot = CompanionTools.bestToolIndex(storage, state);
         if (bestSlot < 0) {
-            selectedToolSlot = -1;
-            refreshEquipment();
+            for (int i = 0; i < HOTBAR_SIZE; i++) {
+                if (storage.getItem(i).isEmpty()) { setSelectedHotbarSlot(i); break; }
+            }
             // Bare-hand mining is ~10x slower: nudge the player to put a tool in the bag (throttled).
             if (state.getDestroySpeed(level(), blockPosition()) > 1.0f && tickCount - lastNoToolNudge > 6000) {
                 lastNoToolNudge = tickCount;
@@ -1203,24 +1495,27 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             }
             return;
         }
-        selectTool(bestSlot);
+        selectOrSwapToHotbar(bestSlot);
     }
 
-    /** Whether the bag still holds at least one torch (drives the "out of torches" line while mining). */
+    /** Whether the inventory or offhand still holds at least one torch. */
     public boolean hasTorches() {
-        for (int i = MAIN_START; i < MAIN_START + MAIN_SIZE; i++) {
-            if (storage.getItem(i).getItem() == net.minecraft.world.item.Items.TORCH) return true;
+        if (storage.getItem(OFFHAND_SLOT).is(Items.TORCH)) return true;
+        for (int i = 0; i < INV_SIZE; i++) {
+            if (storage.getItem(i).is(Items.TORCH)) return true;
         }
         return false;
     }
 
-    /** Places a torch from the bag at a free adjacent floor cell when it is too dark. */
+    /** Places a torch from the inventory at a free adjacent floor cell using real player placement rules. */
     public boolean placeTorch() {
         if (!(level() instanceof ServerLevel level)) return false;
         if (level.getMaxLocalRawBrightness(blockPosition()) >= 9) return false;   // bright enough already
-        int slot = -1;
-        for (int i = MAIN_START; i < MAIN_START + MAIN_SIZE; i++) {
-            if (storage.getItem(i).getItem() == net.minecraft.world.item.Items.TORCH) { slot = i; break; }
+        int slot = storage.getItem(OFFHAND_SLOT).is(Items.TORCH) ? OFFHAND_SLOT : -1;
+        if (slot < 0) {
+            for (int i = 0; i < INV_SIZE; i++) {
+                if (storage.getItem(i).is(Items.TORCH)) { slot = i; break; }
+            }
         }
         if (slot < 0) return false;
         for (int dx = -1; dx <= 1; dx++) {
@@ -1230,15 +1525,13 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 BlockPos floor = torchPos.below();
                 if (!level.getBlockState(floor).isFaceSturdy(level, floor, Direction.UP)) continue;
                 if (!level.getBlockState(torchPos).isAir() || !level.getBlockState(torchPos.above()).isAir()) continue;
-                level.setBlock(torchPos, net.minecraft.world.level.block.Blocks.TORCH.defaultBlockState(), 3);
-                storage.removeItem(slot, 1);
-                return true;
+                if (PlayerActor.placeBlockFromSlot(level, this, slot, torchPos)) return true;
             }
         }
         return false;
     }
 
-    /** "equip pickaxe" -> holds the best matching item: the dedicated tool row first, otherwise the general bag (moved into a free tool slot). Token matching, because STT output is fuzzy. */
+    /** "equip pickaxe" -> holds the best matching item from hotbar first, then main inventory. */
     private void equipByName(String raw) {
         String want = raw == null ? "" : raw.toLowerCase(Locale.ROOT).trim().replaceAll("[^a-z0-9]+", " ").trim();
         List<String> tokens = new ArrayList<>();
@@ -1248,26 +1541,11 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             tokens.add(w);
         }
         boolean catchAll = tokens.isEmpty() || (tokens.size() == 1 && FAMILY_WORDS.contains(tokens.get(0)));
-        int slot = pickEquippable(TOOL_START, 4, tokens, catchAll);
-        // With universal slots a usable item may sit in general storage: bring it into a free tool slot first.
-        if (slot < 0 && !catchAll) {
-            int inBag = pickEquippable(MAIN_START, MAIN_SIZE, tokens, false);
-            if (inBag >= 0) {
-                for (int i = 0; i < 4; i++) {
-                    int target = TOOL_START + i;
-                    if (storage.getItem(target).isEmpty()) {
-                        storage.setItem(target, storage.removeItem(inBag, 1));
-                        storage.setChanged();
-                        slot = target;
-                        break;
-                    }
-                }
-            }
-        }
+        int slot = pickEquippable(HOTBAR_START, HOTBAR_SIZE, tokens, catchAll);
+        if (slot < 0) slot = pickEquippable(MAIN_START, MAIN_SIZE, tokens, catchAll);
         if (slot >= 0) {
-            selectedToolSlot = slot - TOOL_START;
-            refreshEquipment();
-            speak("Equipped the " + storage.getItem(slot).getHoverName().getString() + ".");
+            int held = selectOrSwapToHotbar(slot);
+            speak("Equipped the " + storage.getItem(held).getHoverName().getString() + ".");
         } else {
             sayNoTool(want);
         }
@@ -1373,22 +1651,61 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
 
     // ------------------------------------------------------------------ movement helpers
 
-    /** Puts the companion on a free, solid spot near {@code to}. Falls back to the exact owner position. */
+    /** Puts the companion on a free, solid, dry spot near {@code to}. Falls back to the exact owner position. */
     public void teleportNear(LivingEntity to) {
         Vec3 from = position();
         BlockPos base = to.blockPosition();
-        for (int i = 0; i < 16; i++) {
-            int dx = random.nextIntBetweenInclusive(-3, 3), dz = random.nextIntBetweenInclusive(-3, 3);
-            if (Math.abs(dx) < 2 && Math.abs(dz) < 2) continue;
-            BlockPos p = base.offset(dx, 0, dz);
-            if (!level().getBlockState(p.below()).isFaceSturdy(level(), p.below(), Direction.UP)) continue;
-            if (!level().noCollision(this, getBoundingBox().move(p.getX() + 0.5 - getX(), p.getY() - getY(), p.getZ() + 0.5 - getZ()))) continue;
-            setPos(p.getX() + 0.5, p.getY(), p.getZ() + 0.5);
-            afterTeleport(from);
-            return;
+        ServerLevel sl = level() instanceof ServerLevel s ? s : null;
+        for (int dy : new int[]{0, 1, -1}) {
+            for (int i = 0; i < 8; i++) {
+                int dx = random.nextIntBetweenInclusive(-3, 3), dz = random.nextIntBetweenInclusive(-3, 3);
+                if (Math.abs(dx) < 2 && Math.abs(dz) < 2) continue;
+                BlockPos p = base.offset(dx, dy, dz);
+                if (!level().getFluidState(p).isEmpty() || !level().getFluidState(p.below()).isEmpty()) continue;
+                if (!level().getBlockState(p.below()).isFaceSturdy(level(), p.below(), Direction.UP)) continue;
+                if (sl != null && ObstacleSkills.isHazardFloor(sl, p.below())) continue;
+                if (!level().noCollision(this, getBoundingBox().move(p.getX() + 0.5 - getX(), p.getY() - getY(), p.getZ() + 0.5 - getZ()))) continue;
+                setPos(p.getX() + 0.5, p.getY(), p.getZ() + 0.5);
+                afterTeleport(from);
+                return;
+            }
         }
         setPos(to.getX(), to.getY(), to.getZ());
         afterTeleport(from);
+    }
+
+    /** Cross-dimension catch-up teleport to {@code owner}. */
+    public void teleportToOwnerDimension(ServerPlayer owner) {
+        if (owner == null || !(owner.level() instanceof ServerLevel dest)) return;
+        Vec3 spot = owner.position();
+        BlockPos base = owner.blockPosition();
+        outer:
+        for (int dy : new int[]{0, 1, -1}) {
+            for (int i = 0; i < 8; i++) {
+                int dx = random.nextIntBetweenInclusive(-3, 3), dz = random.nextIntBetweenInclusive(-3, 3);
+                if (Math.abs(dx) < 2 && Math.abs(dz) < 2) continue;
+                BlockPos p = base.offset(dx, dy, dz);
+                if (!dest.getFluidState(p).isEmpty() || !dest.getFluidState(p.below()).isEmpty()) continue;
+                if (!dest.getBlockState(p.below()).isFaceSturdy(dest, p.below(), Direction.UP)) continue;
+                if (ObstacleSkills.isHazardFloor(dest, p.below())) continue;
+                if (!dest.noCollision(this, getBoundingBox().move(p.getX() + 0.5 - getX(), p.getY() - getY(), p.getZ() + 0.5 - getZ()))) continue;
+                spot = new Vec3(p.getX() + 0.5, p.getY(), p.getZ() + 0.5);
+                break outer;
+            }
+        }
+        if (level() instanceof ServerLevel sl) CompanionChunkTickets.release(sl, getUUID());
+        getNavigation().stop();
+        resetFallDistance();
+        Entity moved = this.teleport(new TeleportTransition(dest, spot, Vec3.ZERO, getYRot(), getXRot(), TeleportTransition.DO_NOTHING));
+        if (moved instanceof CompanionEntity c && c.level() instanceof ServerLevel newLevel) {
+            c.setAnchor(c.blockPosition());
+            if (c.ownerUuid != null) {
+                CompanionRegistry.set(newLevel.getServer(), c.ownerUuid, c.getUUID());
+            }
+            if (c.keepChunkLoaded) {
+                CompanionChunkTickets.update(newLevel, c.getUUID(), c.chunkPosition());
+            }
+        }
     }
 
     /** Shared tail of a teleport: stop pathing, reset fall damage, and play the enderman poof at both ends. */
@@ -1401,6 +1718,118 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         server.playSound(null, to.x, to.y, to.z, SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.9f, 1.2f);
         server.sendParticles(ParticleTypes.PORTAL, from.x, from.y + 0.9, from.z, 24, 0.3, 0.6, 0.3, 0.15);
         server.sendParticles(ParticleTypes.PORTAL, to.x, to.y + 0.9, to.z, 24, 0.3, 0.6, 0.3, 0.15);
+    }
+
+    // ------------------------------------------------------------------ hunger, eating, combat rules
+
+    public int attackCooldownTicks() {
+        return HungerRules.attackCooldownTicks(getAttributeValue(Attributes.ATTACK_SPEED));
+    }
+
+    @Override
+    public void jumpFromGround() {
+        super.jumpFromGround();
+        addFoodExhaustion(isSprinting() ? 0.2f : 0.05f);
+    }
+
+    @Override
+    public boolean doHurtTarget(ServerLevel level, Entity target) {
+        boolean hit = super.doHurtTarget(level, target);
+        if (hit) {
+            addFoodExhaustion(0.1f);
+            ItemStack main = getMainHandItem();
+            storage.setItem(Math.floorMod(selectedHotbarSlot, HOTBAR_SIZE), main.isEmpty() ? ItemStack.EMPTY : main.copy());
+            storage.setChanged();
+        }
+        return hit;
+    }
+
+    private void tickHunger(ServerLevel level) {
+        if (!moveTracked) {
+            lastMoveX = getX();
+            lastMoveZ = getZ();
+            moveTracked = true;
+        } else {
+            double dx = getX() - lastMoveX, dz = getZ() - lastMoveZ;
+            lastMoveX = getX();
+            lastMoveZ = getZ();
+            float dist = (float) Math.sqrt(dx * dx + dz * dz);
+            if (dist > 0.01f && dist < 4.0f) {
+                if (isInWater()) addFoodExhaustion(0.01f * dist);
+                else if (isSprinting()) addFoodExhaustion(0.1f * dist);
+            }
+        }
+        if (isInjured() || isDeadOrDying()) return;
+
+        HungerRules.DifficultyMode diff = switch (level.getDifficulty()) {
+            case PEACEFUL -> HungerRules.DifficultyMode.PEACEFUL;
+            case EASY -> HungerRules.DifficultyMode.EASY;
+            case NORMAL -> HungerRules.DifficultyMode.NORMAL;
+            case HARD -> HungerRules.DifficultyMode.HARD;
+        };
+        boolean natRegen = Boolean.TRUE.equals(level.getGameRules().get(GameRules.NATURAL_HEALTH_REGENERATION));
+        HungerRules.TickResult res = HungerRules.step(new HungerRules.TickInput(
+                foodData.getFoodLevel(), foodData.getSaturationLevel(), foodExhaustion, foodTickTimer,
+                getHealth(), getMaxHealth(), natRegen, diff));
+
+        foodData.setFoodLevel(res.foodLevel());
+        foodData.setSaturation(res.saturation());
+        foodExhaustion = res.exhaustion();
+        foodTickTimer = res.tickTimer();
+        if (res.healAmount() > 0f) heal(res.healAmount());
+        if (res.starveDamage() > 0f) hurtServer(level, level.damageSources().starve(), res.starveDamage());
+
+        if (res.foodLevel() != lastSyncedFood) {
+            lastSyncedFood = res.foodLevel();
+            entityData.set(DATA_FOOD, lastSyncedFood);
+        }
+    }
+
+    public boolean tryStartEating(boolean manual) {
+        if (isInjured() || isUsingItem()) return false;
+        int slot = CompanionTools.bestFoodIndex(storage, foodData.getFoodLevel() <= 6 || manual);
+        if (slot < 0) return false;
+        ItemStack foodStack = storage.getItem(slot);
+        FoodProperties fp = foodStack.get(DataComponents.FOOD);
+        if (fp == null) return false;
+        if (!foodData.needsFood() && !fp.canAlwaysEat()) return false;
+
+        if (slot == OFFHAND_SLOT) {
+            hotbarBeforeEating = -1;
+            setItemSlot(EquipmentSlot.OFFHAND, foodStack.copy());
+            startUsingItem(InteractionHand.OFF_HAND);
+        } else {
+            hotbarBeforeEating = selectedHotbarSlot;
+            selectOrSwapToHotbar(slot);
+            setItemSlot(EquipmentSlot.MAINHAND, storage.getItem(selectedHotbarSlot).copy());
+            startUsingItem(InteractionHand.MAIN_HAND);
+        }
+        return true;
+    }
+
+    @Override
+    protected void completeUsingItem() {
+        InteractionHand hand = getUsedItemHand();
+        ItemStack before = getUseItem();
+        FoodProperties fp = before.isEmpty() ? null : before.get(DataComponents.FOOD);
+        super.completeUsingItem();
+        if (level().isClientSide()) return;
+        if (fp != null) {
+            foodData.eat(fp);
+            lastSyncedFood = foodData.getFoodLevel();
+            entityData.set(DATA_FOOD, lastSyncedFood);
+        }
+        ItemStack after = getItemInHand(hand);
+        int targetSlot = hand == InteractionHand.OFF_HAND ? OFFHAND_SLOT : Math.floorMod(selectedHotbarSlot, HOTBAR_SIZE);
+        storage.setItem(targetSlot, after.isEmpty() ? ItemStack.EMPTY : after.copy());
+        storage.setChanged();
+        if (hotbarBeforeEating >= 0 && hand == InteractionHand.MAIN_HAND) {
+            int restore = hotbarBeforeEating;
+            hotbarBeforeEating = -1;
+            setSelectedHotbarSlot(restore);
+        } else {
+            refreshEquipment();
+        }
     }
 
     // ------------------------------------------------------------------ vanilla hooks
@@ -1433,7 +1862,31 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         if (nowTarget != null && nowTarget.isAlive()) lastTargetSeen = nowTarget;
         if (isSitting()) {
             getNavigation().stop();
-            if (tickCount % 40 == 0) heal(1.0f);               // resting heals
+        }
+        if (level() instanceof ServerLevel sl) {
+            if (isSleeping() && sl.isBrightOutside() && !sl.isThundering()) {
+                stopSleeping();
+            }
+            tickHunger(sl);
+            brain.tick(sl);
+            locomotion.tick(sl);
+            if (tickCount % 20 == 0) updateChunkTicket();
+            // Cross-dimension catch-up teleport (only when following and idle from mining/building/explicit skills).
+            if (moveMode() == MoveMode.FOLLOW && !isInjured() && !isSitting()
+                    && !mineTask.running() && !blueprint.running() && !hasExplicitActiveSkill() && ownerUuid != null) {
+                ServerPlayer onlineOwner = sl.getServer().getPlayerList().getPlayer(ownerUuid);
+                if (onlineOwner != null && onlineOwner.level() != sl && onlineOwner.isAlive()) {
+                    if (HungerRules.shouldCrossDimCatchUp(false, ++crossDimTicks)) {
+                        crossDimTicks = 0;
+                        teleportToOwnerDimension(onlineOwner);
+                        return;
+                    }
+                } else {
+                    crossDimTicks = 0;
+                }
+            } else {
+                crossDimTicks = 0;
+            }
         }
         // Clear the synced subtitle after 6 seconds (the client animation itself lasts ~5 s).
         // Keep the text token alive for the whole TTS line. The client hides it from
@@ -1442,7 +1895,6 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             entityData.set(DATA_SPEECH, "");
         }
         if (tickCount % 20 == 0) refreshEquipment();
-        if (tickCount % 20 == 0) aggroMonsters();   // hostile mobs should see the companion as a target
         // AUTONOMOUS ROADBLOCK RECOVERY (user: "what's the point of autonomy if he always needs continue?").
         // A paused task used to wait for 'continue' forever - unattended (force-loaded chunks) he stopped the
         // moment anything was impassable. 5 s after a pause with no player reaction: keep the SAME job
@@ -1488,7 +1940,6 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             if (backtrackWalkUntil >= 0) backtrackWalkUntil = -1;       // resumed externally mid-backtrack
             if (backtrackPrevMode != null) { setMoveMode(backtrackPrevMode); backtrackPrevMode = null; }
         }
-        if (tickCount % 100 == 0) updateForcedChunks();   // force-load toggle: keep his 3x3 chunk area alive
         // Drop an automatic target we cannot reach (so mining etc. resumes); player-forced targets persist.
         LivingEntity tgt = getTarget();
         if (tgt != null && tgt != forcedTarget && tgt.isAlive() && tickCount - targetSinceTick > 200
@@ -1527,6 +1978,10 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         // Lethal damage still uses the normal downed/revive flow (and a downed companion is invulnerable).
         boolean hurt = super.hurtServer(level, source, amount);
         if (hurt) {
+            if (isSleeping()) stopSleeping();
+            if (source.getEntity() != null) {
+                companionLook().notifySoundOrInterest(source.getEntity().getEyePosition());
+            }
             playSound(net.minecraft.sounds.SoundEvents.GENERIC_HURT, 1.0f, 1.0f);
             if (tickCount - lastOuchTick > 60) {
                 lastOuchTick = tickCount;
@@ -1570,7 +2025,8 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 String st = seekGoal.stateName();
                 if (st != null && !st.isBlank()) s += " - " + st;
             }
-        } else if (plantUntil > now) s = "Planting";
+        } else if (activeSkill != null) s = activeSkill.statusLabel();
+        else if (plantUntil > now) s = "Planting";
         else if (farmUntil > now) s = "Farming";
         else if (fishUntil > now) s = "Fishing";
         else if (blueprint.exists()) s = blueprint.describe();
@@ -1647,6 +2103,14 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     /** Used when the shrine has to recreate the companion (other dimension): nothing the player gave it is lost. */
     public void copyStateFrom(CompanionEntity other) {
         for (int i = 0; i < SIZE; i++) storage.setItem(i, other.storage.getItem(i).copy());
+        selectedHotbarSlot = other.selectedHotbarSlot;
+        foodData.setFoodLevel(other.foodData.getFoodLevel());
+        foodData.setSaturation(other.foodData.getSaturationLevel());
+        foodExhaustion = other.foodExhaustion;
+        foodTickTimer = other.foodTickTimer;
+        lastSyncedFood = foodData.getFoodLevel();
+        entityData.set(DATA_FOOD, lastSyncedFood);
+        keepChunkLoaded = other.keepChunkLoaded;
         if (other.hasCustomName()) setCustomName(other.getCustomName());
         setSkin(other.skin());
         setFeminine(other.isFeminine());

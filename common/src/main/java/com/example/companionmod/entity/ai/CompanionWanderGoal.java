@@ -1,17 +1,16 @@
 package com.example.companionmod.entity.ai;
 
 import com.example.companionmod.entity.CompanionEntity;
-import net.minecraft.core.BlockPos;
+import com.example.companionmod.entity.skill.WanderSkill;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.goal.Goal;
-import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.util.EnumSet;
 
-/** Relaxed wandering around the anchor (and the owner when following is not active). */
+/** Thin Goal adapter delegating WANDER mode movement to {@link WanderSkill}. */
 public class CompanionWanderGoal extends Goal {
     private final CompanionEntity mob;
-    private int cooldown;
-    private BlockPos target;
+    private final WanderSkill skill = new WanderSkill();
 
     public CompanionWanderGoal(CompanionEntity mob) {
         this.mob = mob;
@@ -30,32 +29,17 @@ public class CompanionWanderGoal extends Goal {
 
     @Override
     public void start() {
-        cooldown = 0;
-        target = null;
+        if (mob.level() instanceof ServerLevel level) skill.start(level, mob);
     }
 
     @Override
     public void stop() {
-        mob.getNavigation().stop();
-        target = null;
+        if (mob.level() instanceof ServerLevel level) skill.stop(level, mob);
+        else mob.getNavigation().stop();
     }
 
     @Override
     public void tick() {
-        if (target != null && !mob.getNavigation().isDone()) {
-            mob.getLookControl().setLookAt(target.getX() + 0.5, target.getY(), target.getZ() + 0.5, 10.0f, mob.getMaxHeadXRot());
-            return;
-        }
-        if (--cooldown > 0) return;
-        cooldown = 40;
-        BlockPos anchor = mob.anchor();
-        int dx = mob.getRandom().nextIntBetweenInclusive(-11, 11);
-        int dz = mob.getRandom().nextIntBetweenInclusive(-11, 11);
-        if (Math.abs(dx) < 3 && Math.abs(dz) < 3) dx += 3;
-        int x = anchor.getX() + dx;
-        int z = anchor.getZ() + dz;
-        int y = mob.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
-        target = new BlockPos(x, y, z);
-        if (!mob.getNavigation().moveTo(x + 0.5, y, z + 0.5, 0.85)) target = null;
+        if (mob.level() instanceof ServerLevel level) skill.tick(level, mob);
     }
 }

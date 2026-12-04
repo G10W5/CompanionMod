@@ -50,26 +50,12 @@ public final class CompanionAutonomy {
         return System.currentTimeMillis() < goalUntil ? goal : "";
     }
 
-    /** Call every client tick. {@code voiceIdle} = push-to-talk pipeline is idle. */
+    /**
+     * Client-side periodic Ollama polling was retired in Phase 4: autonomous drives now run on the
+     * server in {@code CompanionBrain}. Keeps this method so loader tick hooks stay binary-compatible.
+     */
     public static void tick(Minecraft mc, boolean voiceIdle) {
-        if (cfg == null || backend == null || !cfg.autonomyEnabled || busy || !voiceIdle) return;
-        if (mc.player == null || mc.level == null || mc.screen != null) return;
-        long now = System.currentTimeMillis();
-        if (now < nextThinkAt) return;
-        nextThinkAt = now + Math.max(15, cfg.autonomyIntervalSeconds) * 1000L
-                + (long) (Math.random() * 5000L);
-        final String ctx = context(mc);
-        final long ticket = GENERATION.get();
-        busy = true;
-        WORKER.execute(() -> {
-            try {
-                deliver(backend.think(ctx), true, ticket);
-            } catch (Exception ignored) {
-                // Autonomy is best effort and silent.
-            } finally {
-                finish(ticket);
-            }
-        });
+        // Intentional no-op: server-side CompanionBrain orchestrates autonomous survival/chores.
     }
 
     /** Spoken request that was not a direct order. Greetings, small talk and bare orders are NOT goals. */

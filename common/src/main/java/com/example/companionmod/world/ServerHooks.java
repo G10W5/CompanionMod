@@ -16,6 +16,7 @@ public final class ServerHooks {
 
     public static void onServerStopped() {
         CompanionRegistry.reset();
+        CompanionChunkTickets.reset();
         CommandHandler.forgetAll();
         BuildManager.forgetAll();
     }

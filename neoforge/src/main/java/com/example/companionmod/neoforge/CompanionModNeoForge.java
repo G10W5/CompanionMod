@@ -2,6 +2,7 @@ package com.example.companionmod.neoforge;
 
 import com.example.companionmod.CompanionMod;
 import com.example.companionmod.entity.CompanionEntity;
+import com.example.companionmod.entity.actor.FakePlayerBridge;
 import com.example.companionmod.net.CommandHandler;
 import com.example.companionmod.net.CommandPayload;
 import com.example.companionmod.registry.ModContent;
@@ -14,6 +15,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
@@ -27,12 +29,14 @@ import net.neoforged.neoforge.registries.RegisterEvent;
 public class CompanionModNeoForge {
     public CompanionModNeoForge(IEventBus modBus) {
         CompanionMod.setConfigDir(FMLPaths.CONFIGDIR.get());
+        FakePlayerBridge.register(FakePlayerFactory::get);
 
         modBus.addListener(RegisterEvent.class, e -> {
             e.register(Registries.BLOCK, h -> h.register(ModContent.blockId(), ModContent.SHRINE_CORE));
             e.register(Registries.ITEM, h -> h.register(ModContent.itemId(), ModContent.SHRINE_CORE_ITEM));
             e.register(Registries.ENTITY_TYPE, h -> h.register(ModContent.entityId(), ModContent.COMPANION));
             e.register(Registries.MENU, h -> h.register(ModContent.menuId(), ModContent.COMPANION_INV_MENU));
+            e.register(Registries.TICKET_TYPE, h -> h.register(ModContent.ticketId(), ModContent.COMPANION_TICKET));
         });
         modBus.addListener(EntityAttributeCreationEvent.class, e -> e.put(ModContent.COMPANION, CompanionEntity.createAttributes().build()));
         modBus.addListener(RegisterPayloadHandlersEvent.class, e ->

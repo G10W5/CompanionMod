@@ -58,7 +58,7 @@ public final class BlueprintSupply {
             countedAt = now;
             dirty = false;
             counts.clear();
-            for (int i = CompanionEntity.MAIN_START; i < CompanionEntity.MAIN_START + CompanionEntity.MAIN_SIZE; i++) add(mob.storage().getItem(i));
+            for (int i = 0; i < CompanionEntity.INV_SIZE; i++) add(mob.storage().getItem(i));
             for (BlockEntity be : containers) {
                 if (be.isRemoved() || !(be instanceof Container c)) continue;
                 for (int i = 0; i < c.getContainerSize(); i++) add(c.getItem(i));
@@ -83,7 +83,7 @@ public final class BlueprintSupply {
     }
 
     private boolean takeOne(String itemId) {
-        for (int i = CompanionEntity.MAIN_START; i < CompanionEntity.MAIN_START + CompanionEntity.MAIN_SIZE; i++) {
+        for (int i = 0; i < CompanionEntity.INV_SIZE; i++) {
             ItemStack s = mob.storage().getItem(i);
             if (!s.isEmpty() && BlkState.itemId(s.getItem()).equals(itemId)) {
                 mob.storage().removeItem(i, 1);

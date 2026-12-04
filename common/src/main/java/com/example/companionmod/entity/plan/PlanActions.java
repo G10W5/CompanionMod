@@ -14,6 +14,7 @@ public interface PlanActions {
     /** Explicit amount from the goal text ("bring me 12 iron ore"): overrides the seek task's default want. */
     default void planSeekCount(int count) { }
     default boolean planPlantActive() { return false; }
+    default boolean planSkillActive() { return false; }
     boolean planFighting();
     /** Freeze the plan while true (e.g. injured and recovering). */
     default boolean planPaused() { return false; }

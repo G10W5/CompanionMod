@@ -428,7 +428,7 @@ public final class ClientVoice {
         return null;
     }
 
-    /** Push config-driven appearance/identity settings to the server once per entity. */
+    /** Push config-driven appearance/identity/settings to the server when joined or updated. */
     private static void syncEntitySettings(Minecraft mc, CompanionEntity companion) {
         // Force-load toggle: config persists across restarts but the server-side flag does not - re-send it
         // whenever it disagrees (once per world join or when the user flips the setting). Throttled so a
@@ -437,6 +437,11 @@ public final class ClientVoice {
                 && System.currentTimeMillis() - lastChunkSync > 2000) {
             lastChunkSync = System.currentTimeMillis();
             send("chunks", "", cfg.forceLoadChunks ? "on" : "off");
+        }
+        if (cfg != null && cfg.autonomyEnabled != companion.isAutonomyEnabled()
+                && System.currentTimeMillis() - lastAutonomySync > 2000) {
+            lastAutonomySync = System.currentTimeMillis();
+            send("autonomy", "", cfg.autonomyEnabled ? "on" : "off");
         }
         String wanted = cfg == null ? "" : cfg.companionSkin;   // "owner" stays symbolic: the renderer resolves it synchronously
         boolean feminine = cfg != null && cfg.feminineModel;
@@ -454,6 +459,7 @@ public final class ClientVoice {
 
     private static long lastReviveSend;
     private static long lastChunkSync;
+    private static long lastAutonomySync;
 
     /** Holding right click (interact, like doors) on a downed companion sends revive pulses to the server. */
     private static void handleReviveInput(Minecraft mc, CompanionEntity companion) {

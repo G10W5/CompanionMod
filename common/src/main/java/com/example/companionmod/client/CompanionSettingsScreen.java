@@ -147,7 +147,10 @@ public class CompanionSettingsScreen extends Screen {
         y += ROW;
 
         toggle(lx, y, colW, "Dynamic Goals", config.dynamicGoals, v -> config.dynamicGoals = v);
-        toggle(rx, y, colW, "Autonomy", config.autonomyEnabled, v -> config.autonomyEnabled = v);
+        toggle(rx, y, colW, "Autonomy", config.autonomyEnabled, v -> {
+            config.autonomyEnabled = v;
+            ClientVoice.send("autonomy", "", v ? "on" : "off");
+        });
         y += ROW;
 
         toggle(lx, y, colW, "Memory", config.memoryEnabled, v -> config.memoryEnabled = v);

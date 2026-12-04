@@ -2,6 +2,7 @@ package com.example.companionmod.fabric;
 
 import com.example.companionmod.CompanionMod;
 import com.example.companionmod.entity.CompanionEntity;
+import com.example.companionmod.entity.actor.FakePlayerBridge;
 import com.example.companionmod.net.CommandHandler;
 import com.example.companionmod.net.CommandPayload;
 import com.example.companionmod.registry.ModContent;
@@ -9,6 +10,7 @@ import com.example.companionmod.world.ModCommands;
 import com.example.companionmod.world.ServerHooks;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -25,11 +27,13 @@ public class CompanionModFabric implements ModInitializer {
     @Override
     public void onInitialize() {
         CompanionMod.setConfigDir(FabricLoader.getInstance().getConfigDir());
+        FakePlayerBridge.register(FakePlayer::get);
 
         Registry.register(BuiltInRegistries.BLOCK, ModContent.blockId(), ModContent.SHRINE_CORE);
         Registry.register(BuiltInRegistries.ITEM, ModContent.itemId(), ModContent.SHRINE_CORE_ITEM);
         Registry.register(BuiltInRegistries.ENTITY_TYPE, ModContent.entityId(), ModContent.COMPANION);
         Registry.register(BuiltInRegistries.MENU, ModContent.menuId(), ModContent.COMPANION_INV_MENU);   // was registered twice -> duplicate-key crash
+        Registry.register(BuiltInRegistries.TICKET_TYPE, ModContent.ticketId(), ModContent.COMPANION_TICKET);
         FabricDefaultAttributeRegistry.register(ModContent.COMPANION, CompanionEntity.createAttributes());
 
         PayloadTypeRegistry.serverboundPlay().register(CommandPayload.TYPE, CommandPayload.CODEC);

@@ -129,6 +129,7 @@ public final class CompanionPlanner {
             case "seek_block" -> tick >= endTick || (dt > 40 && !host.planSeekActive());
             case "pickup" -> tick >= endTick || (dt > 20 && !host.planPickupActive());
             case "plant" -> tick >= endTick || (dt > 40 && !host.planPlantActive());
+            case "craft", "smelt", "cook", "sleep", "equip" -> tick >= endTick || (dt > 10 && !host.planSkillActive());
             case "attack" -> tick >= endTick || (dt > 60 && !host.planFighting());
             default -> tick >= endTick;
         };

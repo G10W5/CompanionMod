@@ -3,7 +3,6 @@ package com.example.companionmod.world;
 import com.example.companionmod.registry.ModContent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -45,7 +44,8 @@ public final class ShrinePlacer {
         try {
             Files.writeString(file, "{\"x\":" + core.getX() + ",\"y\":" + core.getY() + ",\"z\":" + core.getZ() + "}");
         } catch (IOException ignored) { }
-        player.sendSystemMessage(Component.literal("A strange shrine hums near spawn at " + core.getX() + " " + core.getY() + " " + core.getZ() + "."));
+        // No chat message on join (user request): the shrine location only goes to the server log.
+        com.mojang.logging.LogUtils.getLogger().info("[companionmod] shrine placed at {} {} {}", core.getX(), core.getY(), core.getZ());
     }
 
     /** Puts the shrine block on the surface at (origin.x, origin.z). Returns its position. */
