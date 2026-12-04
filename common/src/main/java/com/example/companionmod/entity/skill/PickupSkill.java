@@ -2,6 +2,7 @@ package com.example.companionmod.entity.skill;
 
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.movement.MovementRules;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
 
@@ -10,6 +11,8 @@ import java.util.List;
 /** Walks to nearby dropped items and collects them into the companion inventory. */
 public class PickupSkill implements CompanionSkill {
     private final boolean finishOnEmpty;
+    private final BlockPos areaCenter;
+    private final double areaRadiusSq;
     private ItemEntity item;
     private int cooldown;
     private boolean storedAny;
@@ -21,7 +24,18 @@ public class PickupSkill implements CompanionSkill {
     }
 
     public PickupSkill(boolean finishOnEmpty) {
+        this(finishOnEmpty, null, 0.0);
+    }
+
+    private PickupSkill(boolean finishOnEmpty, BlockPos areaCenter, double areaRadius) {
         this.finishOnEmpty = finishOnEmpty;
+        this.areaCenter = areaCenter == null ? null : areaCenter.immutable();
+        this.areaRadiusSq = areaRadius * areaRadius;
+    }
+
+    /** Idle-life variant: collects loose drops lying within {@code radius} blocks of {@code center}, then finishes. */
+    public static PickupSkill withinArea(BlockPos center, double radius) {
+        return new PickupSkill(true, center, radius);
     }
 
     @Override
@@ -123,12 +137,12 @@ public class PickupSkill implements CompanionSkill {
         return SkillResult.running();
     }
 
-    private static ItemEntity nearestItem(CompanionEntity mob) {
+    private ItemEntity nearestItem(CompanionEntity mob) {
         double radius = mob.isPickupRequested() ? 12.0 : 10.0;
         List<ItemEntity> items = mob.level().getEntitiesOfClass(
                 ItemEntity.class,
                 mob.getBoundingBox().inflate(radius),
-                e -> e.isAlive() && !e.getItem().isEmpty() && mob.matchesPickup(e));
+                e -> e.isAlive() && !e.getItem().isEmpty() && mob.matchesPickup(e) && inArea(e));
         ItemEntity best = null;
         double bestD = Double.MAX_VALUE;
         for (ItemEntity e : items) {
@@ -139,5 +153,13 @@ public class PickupSkill implements CompanionSkill {
             }
         }
         return best;
+    }
+
+    private boolean inArea(ItemEntity e) {
+        if (areaCenter == null) return true;
+        double dx = e.getX() - (areaCenter.getX() + 0.5);
+        double dz = e.getZ() - (areaCenter.getZ() + 0.5);
+        double dy = e.getY() - areaCenter.getY();
+        return dx * dx + dz * dz <= areaRadiusSq && Math.abs(dy) <= 5.0;
     }
 }

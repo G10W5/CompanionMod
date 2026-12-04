@@ -29,8 +29,10 @@ public class FarmSkill implements CompanionSkill {
 
     private final boolean jobMode;
     private final int maxHarvests;
+    private final int radius;
+    private final boolean leashed;
     private BlockPos target;
-    private int scanCooldown, speakCooldown, harvested;
+    private int scanCooldown, speakCooldown, harvested, walkTicks;
     private boolean reportedDone;
 
     public FarmSkill() {
@@ -42,8 +44,19 @@ public class FarmSkill implements CompanionSkill {
     }
 
     private FarmSkill(boolean jobMode, int maxHarvests) {
+        this(jobMode, maxHarvests, RADIUS, false);
+    }
+
+    private FarmSkill(boolean jobMode, int maxHarvests, int radius, boolean leashed) {
         this.jobMode = jobMode;
         this.maxHarvests = maxHarvests;
+        this.radius = Math.max(1, radius);
+        this.leashed = leashed;
+    }
+
+    /** Idle-life chore: harvest + replant up to {@code maxHarvests} ripe crops within {@code radius} of the stay anchor. */
+    public static FarmSkill idle(int radius, int maxHarvests) {
+        return new FarmSkill(false, Math.max(1, maxHarvests), radius, true);
     }
 
     @Override
@@ -61,6 +74,7 @@ public class FarmSkill implements CompanionSkill {
         scanCooldown = 0;
         speakCooldown = 0;
         harvested = 0;
+        walkTicks = 0;
         reportedDone = false;
         target = null;
     }
@@ -95,8 +109,14 @@ public class FarmSkill implements CompanionSkill {
         }
         if (mob.distanceToSqr(Vec3.atCenterOf(target)) > PlayerActor.BLOCK_REACH_SQ) {
             mob.getNavigation().moveTo(target.getX() + 0.5, target.getY(), target.getZ() + 0.5, 1.1);
+            if (leashed && ++walkTicks > 200) {
+                return harvested > 0
+                        ? SkillResult.success("Harvested " + harvested + " crops")
+                        : SkillResult.fail("unreachable");
+            }
             return SkillResult.running();
         }
+        walkTicks = 0;
         mob.getNavigation().stop();
         mob.companionLook().lookAt(MovementRules.LookPriority.ACTION, target, 8);
         BlockState state = level.getBlockState(target);
@@ -109,7 +129,7 @@ public class FarmSkill implements CompanionSkill {
         mob.collectNearbyItems();
         replant(level, mob, pos, state);
         harvested++;
-        if (--speakCooldown <= 0) {
+        if (!leashed && --speakCooldown <= 0) {
             speakCooldown = 60;
             mob.speak(new String[]{"Harvesting crops.", "These fields are looking good.", "Nice and ripe."}[mob.getRandom().nextInt(3)]);
         }
@@ -119,16 +139,19 @@ public class FarmSkill implements CompanionSkill {
         return SkillResult.running();
     }
 
-    private static boolean mature(ServerLevel level, BlockPos p) {
+    public static boolean mature(ServerLevel level, BlockPos p) {
         BlockState s = level.getBlockState(p);
         return s.getBlock() instanceof CropBlock c && c.isMaxAge(s);
     }
 
-    private static BlockPos findCrop(ServerLevel level, CompanionEntity mob) {
+    private BlockPos findCrop(ServerLevel level, CompanionEntity mob) {
         BlockPos centre = mob.anchor();
         BlockPos best = null;
         double bestD = Double.MAX_VALUE;
-        for (BlockPos p : BlockPos.betweenClosed(centre.offset(-RADIUS, -3, -RADIUS), centre.offset(RADIUS, 3, RADIUS))) {
+        for (BlockPos p : BlockPos.betweenClosed(centre.offset(-radius, -3, -radius), centre.offset(radius, 3, radius))) {
+            int dx = p.getX() - centre.getX();
+            int dz = p.getZ() - centre.getZ();
+            if (leashed && dx * dx + dz * dz > radius * radius) continue;
             if (!mature(level, p)) continue;
             double d = mob.distanceToSqr(p.getX() + 0.5, p.getY(), p.getZ() + 0.5);
             if (d < bestD) {

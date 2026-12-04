@@ -1,5 +1,6 @@
 package com.example.companionmod.voice;
 
+import com.example.companionmod.entity.brain.IdleComments;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -39,6 +40,27 @@ public final class PlanningBackend {
         return PlanParser.parse(raw, true);
     }
 
+    /** Generates one brief in-character subtitle remark from live observations. */
+    public String comment(String context) throws IOException {
+        String raw = post(
+                commentSystem(),
+                "Observations:\n" + context
+                        + "\nSay one brief in-character remark (under 14 words) about what you notice or are doing right now. Plain text only, no JSON, no quotes.",
+                false,
+                60);
+        return IdleComments.sanitizeLlmComment(raw);
+    }
+
+    private String commentSystem() {
+        String name = nz(cfg.companionName, "Companion");
+        return "You are " + name + ", a companion in the player's Minecraft world. "
+                + nz(cfg.companionDescription, "")
+                + " Personality: " + nz(cfg.companionPersonality, "friendly")
+                + ". Traits: " + nz(cfg.companionTraits, "loyal") + ".\n"
+                + "Say one brief, grounded, first-person remark based strictly on the supplied observations. "
+                + "Never output JSON, bullet lists, markdown, code blocks, quotes, speaker labels, or stage directions.";
+    }
+
     private String system(boolean auto) {
         String name = nz(cfg.companionName, "Companion");
         StringBuilder sb = new StringBuilder();
@@ -76,11 +98,15 @@ public final class PlanningBackend {
     }
 
     private String post(String system, String user, boolean jsonMode) throws IOException {
+        return post(system, user, jsonMode, 400);
+    }
+
+    private String post(String system, String user, boolean jsonMode, int maxTokens) throws IOException {
         JsonObject body = new JsonObject();
         body.addProperty("model", cfg.chatModel);
         body.addProperty("stream", false);
         body.addProperty("temperature", Math.min(0.5f, cfg.temperature));
-        body.addProperty("max_tokens", 400);
+        body.addProperty("max_tokens", maxTokens);
         JsonArray msgs = new JsonArray();
         msgs.add(msg("system", system));
         msgs.add(msg("user", user));

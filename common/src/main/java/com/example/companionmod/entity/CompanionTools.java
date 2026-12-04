@@ -119,6 +119,11 @@ public final class CompanionTools {
         return best;
     }
 
+    /** Real, non-risky food (no rotten flesh / spider eye / pufferfish / poisonous potato / chorus fruit). */
+    public static boolean isSafeFood(ItemStack stack) {
+        return foodScore(stack, false, false) > 0.0;
+    }
+
     private static double foodScore(ItemStack stack, boolean allowRisky, boolean quickSlot) {
         if (stack.isEmpty()) return -1.0;
         FoodProperties food = stack.get(DataComponents.FOOD);

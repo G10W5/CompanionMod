@@ -2,7 +2,9 @@ package com.example.companionmod.entity.skill;
 
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.CompanionProtection;
+import com.example.companionmod.entity.CompanionTools;
 import com.example.companionmod.entity.actor.PlayerActor;
+import com.example.companionmod.entity.brain.IdleLifeRules;
 import com.example.companionmod.entity.movement.MovementRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -13,16 +15,18 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.TrappedChestBlock;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-
-import java.util.ArrayList;
-import java.util.List;
+import net.minecraft.world.level.block.state.properties.ChestType;
+import net.minecraft.world.phys.AABB;
 
 /**
  * Player-like chest and barrel interaction skill supporting depositing excess loot (keeping
@@ -38,16 +42,22 @@ public class ContainerTransferSkill implements CompanionSkill {
     private final String filter;
     private final boolean keepEssentials;
     private final int wantCount;
+    private final boolean foodOnly;
 
     private BlockPos targetPos;
     private int walkTicks;
 
     private ContainerTransferSkill(Mode mode, BlockPos explicitPos, String filter, boolean keepEssentials, int wantCount) {
+        this(mode, explicitPos, filter, keepEssentials, wantCount, false);
+    }
+
+    private ContainerTransferSkill(Mode mode, BlockPos explicitPos, String filter, boolean keepEssentials, int wantCount, boolean foodOnly) {
         this.mode = mode;
         this.explicitPos = explicitPos == null ? null : explicitPos.immutable();
         this.filter = SkillRules.normalizeItemQuery(filter);
         this.keepEssentials = keepEssentials;
         this.wantCount = Math.max(1, wantCount);
+        this.foodOnly = foodOnly;
     }
 
     public static ContainerTransferSkill deposit(String filter, boolean keepEssentials) {
@@ -66,8 +76,21 @@ public class ContainerTransferSkill implements CompanionSkill {
         return new ContainerTransferSkill(Mode.WITHDRAW, pos, filter, true, wantCount);
     }
 
+    /** Takes up to {@code wantCount} safe food items (see {@link CompanionTools#isSafeFood}) from the chest at {@code pos}. */
+    public static ContainerTransferSkill withdrawFoodAt(BlockPos pos, int wantCount) {
+        return new ContainerTransferSkill(Mode.WITHDRAW, pos, "", true, wantCount, true);
+    }
+
     public static ContainerTransferSkill sortChest(BlockPos pos) {
         return new ContainerTransferSkill(Mode.SORT_CHEST, pos, "", true, 1);
+    }
+
+    /** True when the container holds at least one safe food stack. */
+    public static boolean containsSafeFood(Container c) {
+        for (int i = 0; i < c.getContainerSize(); i++) {
+            if (CompanionTools.isSafeFood(c.getItem(i))) return true;
+        }
+        return false;
     }
 
     @Override
@@ -101,7 +124,10 @@ public class ContainerTransferSkill implements CompanionSkill {
 
     @Override
     public SkillResult tick(ServerLevel level, CompanionEntity mob) {
-        if (targetPos == null || resolveContainer(level, mob, targetPos) == null) {
+        boolean auto = mob.isActiveSkillAutonomous();
+        Container existing = targetPos == null ? null
+                : (auto ? resolveIdleStorage(level, mob, targetPos) : resolveContainer(level, mob, targetPos));
+        if (targetPos == null || existing == null) {
             if (explicitPos != null) return SkillResult.fail("no_chest");
             targetPos = findTargetContainer(level, mob);
             if (targetPos == null) {
@@ -116,8 +142,11 @@ public class ContainerTransferSkill implements CompanionSkill {
         mob.getNavigation().stop();
         mob.companionLook().lookAt(MovementRules.LookPriority.ACTION, targetPos, 10);
 
-        Container container = resolveContainer(level, mob, targetPos);
+        Container container = auto ? resolveIdleStorage(level, mob, targetPos) : resolveContainer(level, mob, targetPos);
         if (container == null) return SkillResult.fail("no_chest");
+        if (auto && isContainerBusyOrPlayerNear(level, targetPos, IdleLifeRules.CHEST_PLAYER_NEAR_BLOCKS)) {
+            return SkillResult.fail("player_busy");
+        }
 
         mob.swing(InteractionHand.MAIN_HAND, true);
         BlockEntity be = level.getBlockEntity(targetPos);
@@ -181,7 +210,7 @@ public class ContainerTransferSkill implements CompanionSkill {
     }
 
     private SkillResult runWithdraw(CompanionEntity mob, Container chest) {
-        if (filter.isBlank()) return SkillResult.fail("item_not_found");
+        if (filter.isBlank() && !foodOnly) return SkillResult.fail("item_not_found");
         int moved = 0;
         boolean foundAny = false;
         for (int i = 0; i < chest.getContainerSize() && moved < wantCount; i++) {
@@ -210,57 +239,12 @@ public class ContainerTransferSkill implements CompanionSkill {
     }
 
     private SkillResult runSort(Container chest) {
-        int size = chest.getContainerSize();
-        List<ItemStack> before = new ArrayList<>(size);
-        List<ItemStack> merged = new ArrayList<>();
-        for (int i = 0; i < size; i++) {
-            ItemStack s = chest.getItem(i);
-            before.add(s.copy());
-            if (s.isEmpty()) continue;
-            int remaining = s.getCount();
-            for (ItemStack existing : merged) {
-                if (remaining <= 0) break;
-                if (ItemStack.isSameItemSameComponents(existing, s)) {
-                    int space = existing.getMaxStackSize() - existing.getCount();
-                    if (space > 0) {
-                        int add = Math.min(space, remaining);
-                        existing.grow(add);
-                        remaining -= add;
-                    }
-                }
-            }
-            if (remaining > 0) {
-                merged.add(s.copyWithCount(remaining));
-            }
-        }
-        if (merged.isEmpty()) return SkillResult.fail("already_sorted");
-
-        merged.sort((a, b) -> {
-            String pathA = BuiltInRegistries.ITEM.getKey(a.getItem()).getPath();
-            String pathB = BuiltInRegistries.ITEM.getKey(b.getItem()).getPath();
-            int catA = SkillRules.itemCategoryOrder(pathA, a.has(DataComponents.TOOL), a.has(DataComponents.EQUIPPABLE), a.has(DataComponents.FOOD));
-            int catB = SkillRules.itemCategoryOrder(pathB, b.has(DataComponents.TOOL), b.has(DataComponents.EQUIPPABLE), b.has(DataComponents.FOOD));
-            return SkillRules.compareSortKeys(catA, pathA, a.getCount(), catB, pathB, b.getCount());
-        });
-
-        boolean changed = false;
-        for (int i = 0; i < size; i++) {
-            ItemStack want = i < merged.size() ? merged.get(i) : ItemStack.EMPTY;
-            if (!ItemStack.matches(before.get(i), want)) {
-                changed = true;
-                break;
-            }
-        }
-        if (!changed) return SkillResult.fail("already_sorted");
-
-        for (int i = 0; i < size; i++) {
-            chest.setItem(i, i < merged.size() ? merged.get(i) : ItemStack.EMPTY);
-        }
-        chest.setChanged();
+        if (!ItemSorting.sortRange(chest, 0, chest.getContainerSize())) return SkillResult.fail("already_sorted");
         return SkillResult.success("Sorted chest");
     }
 
     private boolean matchesFilter(ItemStack stack) {
+        if (foodOnly) return CompanionTools.isSafeFood(stack);
         if (filter.isBlank()) return true;
         String path = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
         return path.contains(filter) || SkillRules.matchesRecipeResult(path, filter);
@@ -312,6 +296,68 @@ public class ContainerTransferSkill implements CompanionSkill {
         for (int i = 0; i < c.getContainerSize(); i++) {
             ItemStack st = c.getItem(i);
             if (!st.isEmpty() && matchesFilter(st)) return true;
+        }
+        return false;
+    }
+
+    public static BlockPos canonicalStoragePos(ServerLevel level, BlockPos pos) {
+        if (pos == null || level == null) return null;
+        BlockState state = level.getBlockState(pos);
+        if (state.getBlock() instanceof ChestBlock && state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
+            BlockPos other = pos.relative(ChestBlock.getConnectedDirection(state));
+            return pos.compareTo(other) <= 0 ? pos.immutable() : other.immutable();
+        }
+        return pos.immutable();
+    }
+
+    public static Container resolveIdleStorage(ServerLevel level, CompanionEntity mob, BlockPos pos) {
+        if (level == null || pos == null || !CompanionProtection.canModify(level, mob, pos)) return null;
+        BlockState state = level.getBlockState(pos);
+        if (state.getBlock() instanceof ChestBlock cb) {
+            if (state.getBlock() instanceof TrappedChestBlock) return null;
+            if (ChestBlock.isChestBlockedAt(level, pos)) return null;
+            if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
+                BlockPos other = pos.relative(ChestBlock.getConnectedDirection(state));
+                if (!CompanionProtection.canModify(level, mob, other) || ChestBlock.isChestBlockedAt(level, other)) {
+                    return null;
+                }
+            }
+            return ChestBlock.getContainer(cb, state, level, pos, false);
+        }
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be instanceof BarrelBlockEntity barrel) return barrel;
+        return null;
+    }
+
+    public static boolean isContainerBusyOrPlayerNear(ServerLevel level, BlockPos pos, double playerRadius) {
+        if (level == null || pos == null) return true;
+        if (!level.getEntitiesOfClass(
+                Player.class,
+                new AABB(pos).inflate(playerRadius),
+                p -> p.isAlive() && !p.isSpectator()).isEmpty()) {
+            return true;
+        }
+        BlockState state = level.getBlockState(pos);
+        if (state.getBlock() instanceof ChestBlock) {
+            if (ChestBlockEntity.getOpenCount(level, pos) > 0) return true;
+            if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
+                BlockPos other = pos.relative(ChestBlock.getConnectedDirection(state));
+                if (!level.getEntitiesOfClass(
+                        Player.class,
+                        new AABB(other).inflate(playerRadius),
+                        p -> p.isAlive() && !p.isSpectator()).isEmpty()) {
+                    return true;
+                }
+                if (ChestBlockEntity.getOpenCount(level, other) > 0) return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean hasSpaceForAny(Container c) {
+        if (c == null) return false;
+        for (int i = 0; i < c.getContainerSize(); i++) {
+            if (c.getItem(i).isEmpty()) return true;
         }
         return false;
     }

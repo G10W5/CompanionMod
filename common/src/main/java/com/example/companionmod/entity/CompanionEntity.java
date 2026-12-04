@@ -299,11 +299,16 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     }
 
     public void finishActiveSkill(SkillResult res) {
+        CompanionSkill finished = this.activeSkill;
         boolean wasAuto = this.activeSkillAutonomous;
         this.lastSkillResult = res;
         this.activeSkill = null;
         this.activeSkillAutonomous = false;
-        if (res == null || wasAuto) return;
+        if (res == null) return;
+        if (wasAuto) {
+            brain.onIdleSkillFinished(finished, res);
+            return;
+        }
         if (res.succeeded() && !res.reason().isBlank()) {
             speak(res.reason());
         } else if (res.failed()) {
@@ -738,6 +743,9 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 if (f.equals("off") || f.equals("false") || f.equals("0") || f.equals("disable")) setAutonomyEnabled(false);
                 else if (f.equals("on") || f.equals("true") || f.equals("1") || f.equals("enable")) setAutonomyEnabled(true);
                 else setAutonomyEnabled(!isAutonomyEnabled());
+                if (!isAutonomyEnabled() && isActiveSkillAutonomous() && moveMode() == MoveMode.STAY) {
+                    clearActiveSkill();
+                }
             }
             case INVENTORY -> { if (from != null) openInventory(from); }
             case HEAL -> {
@@ -948,6 +956,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     }
 
     public String lastSpokenText() { return lastSpokenText; }
+    public int lastSpokenTick() { return lastSpokenTick; }
 
     // ------------------------------------------------------------------ inventory
 

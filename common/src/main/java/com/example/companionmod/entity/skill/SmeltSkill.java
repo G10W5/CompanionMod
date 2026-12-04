@@ -34,6 +34,7 @@ public class SmeltSkill implements CompanionSkill {
 
     private final String filter;
     private final BlockPos explicitFurnace;
+    private final boolean idleMode;
     private BlockPos furnacePos;
     private int walkTicks;
 
@@ -42,8 +43,21 @@ public class SmeltSkill implements CompanionSkill {
     }
 
     public SmeltSkill(String itemFilter, BlockPos explicitFurnace) {
+        this(itemFilter, explicitFurnace, false);
+    }
+
+    private SmeltSkill(String itemFilter, BlockPos explicitFurnace, boolean idleMode) {
         this.filter = SkillRules.normalizeItemQuery(itemFilter);
         this.explicitFurnace = explicitFurnace == null ? null : explicitFurnace.immutable();
+        this.idleMode = idleMode;
+    }
+
+    /**
+     * Idle-life chore at a furnace the brain already picked inside the stay leash: collects finished
+     * output and only loads whitelisted ores / raw food ({@link SkillRules#isIdleSmeltCandidate}).
+     */
+    public static SmeltSkill idle(BlockPos furnace) {
+        return new SmeltSkill("", furnace, true);
     }
 
     @Override
@@ -91,18 +105,28 @@ public class SmeltSkill implements CompanionSkill {
         int pulled = 0;
         ItemStack result = furnace.getItem(SLOT_RESULT);
         if (!result.isEmpty()) {
-            pulled = result.getCount();
             ItemStack copy = result.copy();
-            furnace.setItem(SLOT_RESULT, ItemStack.EMPTY);
             ItemStack rest = mob.store(copy);
-            if (!rest.isEmpty()) {
-                Containers.dropItemStack(level, mob.getX(), mob.getY() + 0.5, mob.getZ(), rest);
+            pulled = copy.getCount() - rest.getCount();
+            if (idleMode) {
+                furnace.setItem(SLOT_RESULT, rest.isEmpty() ? ItemStack.EMPTY : rest);
+            } else {
+                furnace.setItem(SLOT_RESULT, ItemStack.EMPTY);
+                pulled = copy.getCount();
+                if (!rest.isEmpty()) {
+                    Containers.dropItemStack(level, mob.getX(), mob.getY() + 0.5, mob.getZ(), rest);
+                }
             }
         }
 
+        boolean alreadyLit = level.getBlockState(furnacePos).getOptionalValue(BlockStateProperties.LIT).orElse(false);
+        boolean hasFuel = !furnace.getItem(SLOT_FUEL).isEmpty() || findBestFuelSlot(level, mob, furnace, ItemStack.EMPTY) >= 0;
+
         int loadedInput = 0;
         ItemStack curInput = furnace.getItem(SLOT_INPUT);
-        int bagInputSlot = findSmeltableSlot(level, mob, cookType, curInput);
+        int bagInputSlot = (!idleMode || alreadyLit || hasFuel)
+                ? findSmeltableSlot(level, mob, cookType, curInput)
+                : -1;
         if (bagInputSlot >= 0) {
             ItemStack src = mob.storage().getItem(bagInputSlot);
             if (curInput.isEmpty()) {
@@ -171,6 +195,16 @@ public class SmeltSkill implements CompanionSkill {
         return SkillResult.fail("nothing_to_smelt");
     }
 
+    public static int furnaceKind(AbstractFurnaceBlockEntity furnace) {
+        if (furnace instanceof BlastFurnaceBlockEntity) return 1;
+        if (furnace instanceof SmokerBlockEntity) return 2;
+        return 0;
+    }
+
+    public static boolean hasFuelFor(ServerLevel level, CompanionEntity mob, AbstractFurnaceBlockEntity furnace) {
+        return !furnace.getItem(SLOT_FUEL).isEmpty() || findBestFuelSlot(level, mob, furnace, ItemStack.EMPTY) >= 0;
+    }
+
     private static RecipeType<? extends AbstractCookingRecipe> cookTypeFor(AbstractFurnaceBlockEntity furnace) {
         if (furnace instanceof BlastFurnaceBlockEntity) return RecipeType.BLASTING;
         if (furnace instanceof SmokerBlockEntity) return RecipeType.SMOKING;
@@ -190,6 +224,7 @@ public class SmeltSkill implements CompanionSkill {
             if (!curInput.isEmpty() && !ItemStack.isSameItemSameComponents(curInput, st)) continue;
             String path = BuiltInRegistries.ITEM.getKey(st.getItem()).getPath();
             if (!filter.isBlank() && !path.contains(filter) && !SkillRules.matchesRecipeResult(path, filter)) continue;
+            if (idleMode && !SkillRules.isIdleSmeltCandidate(path)) continue;
             boolean smeltable = level.recipeAccess()
                     .getRecipeFor(cookType, new SingleRecipeInput(st.copyWithCount(1)), level)
                     .isPresent();

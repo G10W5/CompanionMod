@@ -17,8 +17,18 @@ import net.minecraft.world.level.block.state.properties.BedPart;
 public class SleepSkill implements CompanionSkill {
     private static final int RADIUS = 16;
 
+    private final BlockPos preferredBed;
     private BlockPos bedHead;
     private int walkTicks;
+
+    public SleepSkill() {
+        this(null);
+    }
+
+    /** Idle-life variant: only ever uses {@code bed} (the brain picked it inside the stay leash). */
+    public SleepSkill(BlockPos bed) {
+        this.preferredBed = bed == null ? null : bed.immutable();
+    }
 
     @Override
     public String name() {
@@ -68,7 +78,9 @@ public class SleepSkill implements CompanionSkill {
         }
 
         if (bedHead == null || !isFreeBedHead(level, mob, bedHead)) {
-            bedHead = findBed(level, mob);
+            bedHead = preferredBed != null
+                    ? (isFreeBedHead(level, mob, preferredBed) ? preferredBed : null)
+                    : findBed(level, mob);
             if (bedHead == null) return SkillResult.fail("no_bed");
         }
         if (hasHostilesNearby(level, bedHead)) {

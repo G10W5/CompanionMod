@@ -1,6 +1,8 @@
 package com.example.companionmod.client;
 
 import com.example.companionmod.entity.CompanionEntity;
+import com.example.companionmod.entity.brain.BrainRules;
+import com.example.companionmod.entity.brain.IdleComments;
 import com.example.companionmod.voice.PlanParser;
 import com.example.companionmod.voice.PlanningBackend;
 import com.example.companionmod.voice.VoiceConfig;
@@ -16,7 +18,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Client-side goal planner with generation-based cancellation.
+ * Client-side goal planner with generation-based cancellation, plus optional rate-limited
+ * situational subtitle remarks while staying autonomously idle.
  *
  * <p>Every manual gameplay order advances {@link #GENERATION}. A model response is delivered only if
  * its generation is still current, so a slow response can never restart work after STOP or replace a
@@ -37,6 +40,11 @@ public final class CompanionAutonomy {
     private static volatile String goal = "";
     private static volatile long goalUntil;
 
+    private static int lastSpeechId = -1;
+    private static long lastSpeechAtMs = 0L;
+    private static volatile long nextCommentAtMs = 0L;
+    private static volatile boolean commentBusy = false;
+
     private CompanionAutonomy() {}
 
     public static void init(VoiceConfig config) {
@@ -51,11 +59,58 @@ public final class CompanionAutonomy {
     }
 
     /**
-     * Client-side periodic Ollama polling was retired in Phase 4: autonomous drives now run on the
-     * server in {@code CompanionBrain}. Keeps this method so loader tick hooks stay binary-compatible.
+     * Client-side periodic goal planning was retired in Phase 4 (`CompanionBrain` owns server drives).
+     * Here we only trigger rate-limited, subtitle-only situational remarks when staying in {@code IDLE_LIFE}.
      */
     public static void tick(Minecraft mc, boolean voiceIdle) {
-        // Intentional no-op: server-side CompanionBrain orchestrates autonomous survival/chores.
+        if (cfg == null || backend == null || mc.player == null || mc.level == null) return;
+        CompanionEntity mine = ClientVoice.findCompanion(mc);
+        if (mine == null) return;
+
+        long now = System.currentTimeMillis();
+        int sid = mine.speechId();
+        if (sid != lastSpeechId) {
+            lastSpeechId = sid;
+            lastSpeechAtMs = now;
+            nextCommentAtMs = Math.max(nextCommentAtMs, now + IdleComments.LLM_COMMENT_COOLDOWN_MS);
+        }
+
+        if (!busy && !commentBusy && IdleComments.shouldClientRequestLlmComment(
+                mine.currentDrive() == BrainRules.Drive.IDLE_LIFE,
+                mine.moveMode() == CompanionEntity.MoveMode.STAY,
+                cfg.autonomyEnabled,
+                voiceIdle,
+                now,
+                nextCommentAtMs,
+                now - lastSpeechAtMs)) {
+            final String ctx = context(mc);
+            final long ticket = GENERATION.get();
+            commentBusy = true;
+            nextCommentAtMs = now + IdleComments.LLM_COMMENT_COOLDOWN_MS;
+            WORKER.execute(() -> {
+                try {
+                    String line = backend.comment(ctx);
+                    if (!line.isBlank() && isCurrent(ticket)) {
+                        mc.execute(() -> {
+                            if (!isCurrent(ticket) || mc.player == null || mc.level == null) return;
+                            CompanionEntity cur = ClientVoice.findCompanion(mc);
+                            if (cur == null
+                                    || cur.currentDrive() != BrainRules.Drive.IDLE_LIFE
+                                    || cur.moveMode() != CompanionEntity.MoveMode.STAY
+                                    || cfg == null || !cfg.autonomyEnabled) {
+                                return;
+                            }
+                            ClientVoice.send("none", line, "");
+                        });
+                    }
+                } catch (Exception e) {
+                    LOG.debug("[companionmod] idle comment skipped: {}", e.getMessage());
+                    nextCommentAtMs = System.currentTimeMillis() + IdleComments.LLM_ERROR_BACKOFF_MS;
+                } finally {
+                    commentBusy = false;
+                }
+            });
+        }
     }
 
     /** Spoken request that was not a direct order. Greetings, small talk and bare orders are NOT goals. */
@@ -162,6 +217,7 @@ public final class CompanionAutonomy {
         goal = "";
         goalUntil = 0;
         nextThinkAt = System.currentTimeMillis() + 60_000L;
+        nextCommentAtMs = System.currentTimeMillis() + IdleComments.LLM_COMMENT_COOLDOWN_MS;
     }
 
     /** The wheel's Cancel Plan action is a real stop, not merely an empty planner packet. */
@@ -176,6 +232,10 @@ public final class CompanionAutonomy {
         goal = "";
         goalUntil = 0;
         nextThinkAt = System.currentTimeMillis() + 20_000L;
+        lastSpeechId = -1;
+        lastSpeechAtMs = 0L;
+        nextCommentAtMs = 0L;
+        commentBusy = false;
     }
 
     private static boolean isCurrent(long ticket) {

@@ -1,10 +1,15 @@
 package com.example.companionmod.entity.skill;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 /**
  * Pure-Java recipe query matching, hand-craft eligibility, fuel priority, inventory sorting,
@@ -177,6 +182,93 @@ public final class SkillRules {
 
     public static double weaponScore(double attackDamage, double attackSpeed, int totalEnchantLevels) {
         return attackDamage * Math.max(0.5, attackSpeed) + totalEnchantLevels * 2.0;
+    }
+
+    /**
+     * Idle-life smelt whitelist: only ores/raw metals and raw food are smelted autonomously.
+     * Returns {@code 1} for ore-like input (furnace / blast furnace), {@code 2} for raw food
+     * (furnace / smoker), {@code 0} for anything else (never auto-smelted: logs, sand, cobble...).
+     */
+    public static int idleSmeltKind(String itemPath) {
+        String p = normalizeItemQuery(itemPath);
+        if (p.isEmpty()) return 0;
+        if (p.endsWith("_block")) return 0;
+        if (p.endsWith("_ore") || p.equals("ancient_debris")
+                || p.equals("raw_iron") || p.equals("raw_gold") || p.equals("raw_copper")) {
+            return 1;
+        }
+        return switch (p) {
+            case "beef", "porkchop", "chicken", "mutton", "rabbit", "cod", "salmon", "potato", "kelp" -> 2;
+            default -> 0;
+        };
+    }
+
+    public static boolean isIdleSmeltCandidate(String itemPath) {
+        return idleSmeltKind(itemPath) != 0;
+    }
+
+    /** Whether a furnace of the given kind (0 furnace, 1 blast furnace, 2 smoker) accepts that idle input kind. */
+    public static boolean furnaceAcceptsIdleKind(int furnaceKind, int inputKind) {
+        if (inputKind == 0) return false;
+        if (furnaceKind == 1) return inputKind == 1;
+        if (furnaceKind == 2) return inputKind == 2;
+        return true;
+    }
+
+    /**
+     * Merges identical partial stacks and orders the result like a player's "sort" button.
+     * Returns a compact list (no empties); index {@code i} is what slot {@code i} should hold.
+     */
+    public static <T> List<T> mergeAndSort(
+            List<T> stacks,
+            Predicate<T> isEmpty,
+            BiPredicate<T, T> sameKind,
+            ToIntFunction<T> count,
+            ToIntFunction<T> maxStack,
+            BiFunction<T, Integer, T> withCount,
+            Comparator<T> order) {
+        List<T> merged = new ArrayList<>();
+        List<Integer> counts = new ArrayList<>();
+        if (stacks != null) {
+            for (T s : stacks) {
+                if (s == null || isEmpty.test(s)) continue;
+                int remaining = count.applyAsInt(s);
+                for (int j = 0; j < merged.size() && remaining > 0; j++) {
+                    T existing = merged.get(j);
+                    if (!sameKind.test(existing, s)) continue;
+                    int space = maxStack.applyAsInt(existing) - counts.get(j);
+                    if (space <= 0) continue;
+                    int add = Math.min(space, remaining);
+                    counts.set(j, counts.get(j) + add);
+                    remaining -= add;
+                }
+                while (remaining > 0) {
+                    int put = Math.min(remaining, Math.max(1, maxStack.applyAsInt(s)));
+                    merged.add(s);
+                    counts.add(put);
+                    remaining -= put;
+                }
+            }
+        }
+        List<T> out = new ArrayList<>(merged.size());
+        for (int j = 0; j < merged.size(); j++) out.add(withCount.apply(merged.get(j), counts.get(j)));
+        out.sort(order);
+        return out;
+    }
+
+    /** True when {@code current} already equals the compact sorted layout (trailing slots empty). */
+    public static <T> boolean isLayoutSorted(
+            List<T> current, List<T> sorted, Predicate<T> isEmpty, BiPredicate<T, T> sameStackAndCount) {
+        if (current == null) return true;
+        for (int i = 0; i < current.size(); i++) {
+            T cur = current.get(i);
+            if (i < sorted.size()) {
+                if (cur == null || isEmpty.test(cur) || !sameStackAndCount.test(cur, sorted.get(i))) return false;
+            } else if (cur != null && !isEmpty.test(cur)) {
+                return false;
+            }
+        }
+        return sorted.size() <= current.size();
     }
 
     public static boolean canSleepNow(
