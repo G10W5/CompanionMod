@@ -89,6 +89,7 @@ public final class BuildManager {
 
     /** Called from CommandHandler for action "build_op". The client is untrusted: everything is re-validated. */
     public static void handlePacket(ServerPlayer p, String json) {
+        if (p == null || json == null || !p.isAlive() || p.isSpectator()) return;
         long now = System.currentTimeMillis();
         Long last = LAST_OP.put(p.getUUID(), now);
         if (last != null && now - last < 400) return;
@@ -152,7 +153,7 @@ public final class BuildManager {
         HitResult hit = p.pick(30.0, 1.0f, false);                                // 26.1-CHECK: Entity.pick(double,float,boolean)
         if (hit instanceof BlockHitResult bh && bh.getType() == HitResult.Type.BLOCK) pd.anchor = bh.getBlockPos().immutable();
         if (pd.anchor == null) return;
-        drawOutline(level, pd);
+        drawOutline(level, p, pd);
     }
 
     private static final Direction[] CW = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
@@ -168,7 +169,7 @@ public final class BuildManager {
         return new BlockPos(pd.anchor.getX() - t.sizeX() / 2, pd.anchor.getY() + pd.dy, pd.anchor.getZ() - t.sizeZ() / 2);
     }
 
-    private static void drawOutline(ServerLevel level, Pending pd) {
+    private static void drawOutline(ServerLevel level, ServerPlayer player, Pending pd) {
         Schematic t = pd.transformed();
         BlockPos c = corner(pd, t);
         double x0 = c.getX(), y0 = c.getY(), z0 = c.getZ();
@@ -179,22 +180,24 @@ public final class BuildManager {
                 {x0, y0, z0, x1, y0, z0}, {x0, y0, z1, x1, y0, z1}, {x0, y1, z0, x1, y1, z0}, {x0, y1, z1, x1, y1, z1},
                 {x0, y0, z0, x0, y0, z1}, {x1, y0, z0, x1, y0, z1}, {x0, y1, z0, x0, y1, z1}, {x1, y1, z0, x1, y1, z1},
                 {x0, y0, z0, x0, y1, z0}, {x1, y0, z0, x1, y1, z0}, {x0, y0, z1, x0, y1, z1}, {x1, y0, z1, x1, y1, z1}}) {
-            line(level, pt, e[0], e[1], e[2], e[3], e[4], e[5], step);
+            line(level, player, pt, e[0], e[1], e[2], e[3], e[4], e[5], step);
         }
         if (pd.hasFront) {                                                        // green marker = the door side
             Direction f = CW[Math.floorMod(pd.turns, 4)];
             double mx = f == Direction.EAST ? x1 : f == Direction.WEST ? x0 : (x0 + x1) / 2;
             double mz = f == Direction.SOUTH ? z1 : f == Direction.NORTH ? z0 : (z0 + z1) / 2;
-            for (int i = 0; i < 4; i++) level.sendParticles(ParticleTypes.HAPPY_VILLAGER, mx, y0 + 0.5 + i * 0.6, mz, 1, 0, 0, 0, 0.0);
+            for (int i = 0; i < 4; i++) {
+                level.sendParticles(player, ParticleTypes.HAPPY_VILLAGER, false, false, mx, y0 + 0.5 + i * 0.6, mz, 1, 0, 0, 0, 0.0);
+            }
         }
     }
 
-    private static void line(ServerLevel l, ParticleOptions pt, double x0, double y0, double z0, double x1, double y1, double z1, double step) {
+    private static void line(ServerLevel l, ServerPlayer player, ParticleOptions pt, double x0, double y0, double z0, double x1, double y1, double z1, double step) {
         double len = Math.max(Math.abs(x1 - x0), Math.max(Math.abs(y1 - y0), Math.abs(z1 - z0)));
         int n = (int) Math.max(1, Math.ceil(len / step));
         for (int i = 0; i <= n; i++) {
             double f = (double) i / n;
-            l.sendParticles(pt, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f, 1, 0, 0, 0, 0.0);   // 26.1-CHECK: sendParticles(options,x,y,z,count,dx,dy,dz,speed)
+            l.sendParticles(player, pt, false, false, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f, 1, 0, 0, 0, 0.0);
         }
     }
 
@@ -294,6 +297,8 @@ public final class BuildManager {
         if (pd.anchor == null) { tell(p, "Look at the ground where it should go first."); return; }
         CompanionEntity c = ModContent.findCompanion(level.getServer(), p.getUUID());
         if (c == null) { tell(p, "You have no companion nearby. Activate a Companion Shrine."); return; }
+        if (c.level() != level) { tell(p, "Your companion is in another dimension."); return; }
+        if (c.isInjured()) { tell(p, "Your companion is downed right now."); return; }
         if (c.blueprint().exists()) { tell(p, "Your companion is already building. Use /cbuild cancel first."); return; }
 
         Schematic t = pd.transformed();
@@ -301,9 +306,17 @@ public final class BuildManager {
         if (corner.getY() < level.getMinY() || corner.getY() + t.sizeY() > level.getMaxY()) { tell(p, "That does not fit between the world's bottom and top."); return; }
         if (corner.distSqr(p.blockPosition()) > (double) MAX_DISTANCE * MAX_DISTANCE) { tell(p, "That is too far away."); return; }
         if (t.count() > BuildSources.MAX_BLOCKS) { tell(p, "That design is too big."); return; }
-        if (!level.mayInteract(p, corner)) { tell(p, "You are not allowed to build there."); return; }      // 26.1-CHECK
-
         BlockPos center = corner.offset(t.sizeX() / 2, 0, t.sizeZ() / 2);
+        int maxX = corner.getX() + Math.max(0, t.sizeX() - 1);
+        int maxZ = corner.getZ() + Math.max(0, t.sizeZ() - 1);
+        if (!level.mayInteract(p, corner)
+                || !level.mayInteract(p, new BlockPos(maxX, corner.getY(), corner.getZ()))
+                || !level.mayInteract(p, new BlockPos(corner.getX(), corner.getY(), maxZ))
+                || !level.mayInteract(p, new BlockPos(maxX, corner.getY(), maxZ))
+                || !level.mayInteract(p, center)) {      // 26.1-CHECK
+            tell(p, "You are not allowed to build there.");
+            return;
+        }
         Map<String, Integer> need = needs(t);
         BlueprintSupply sup = new BlueprintSupply(c);
         sup.setCenter(center);

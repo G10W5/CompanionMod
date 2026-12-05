@@ -33,6 +33,7 @@ public final class CommandHandler {
     private CommandHandler() {}
 
     public static void handle(ServerPlayer player, CommandPayload payload) {
+        if (player == null || payload == null || !player.isAlive() || player.isSpectator()) return;
         if (BuildOp.ACTION.equals(payload.action())) {          // build design/import: BuildManager has its own rate limit
             com.example.companionmod.world.BuildManager.handlePacket(player, payload.target());
             return;
@@ -67,6 +68,7 @@ public final class CommandHandler {
                     : "You have no companion. Activate a Companion Shrine to summon one."));
             return;
         }
+        if (!companion.isOwner(player)) return;
         companion.applyCommand(cmd, player, target);
         if (!say.isBlank()) companion.speak(say);
     }

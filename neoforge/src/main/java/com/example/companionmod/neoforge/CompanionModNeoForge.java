@@ -9,6 +9,7 @@ import com.example.companionmod.registry.ModContent;
 import com.example.companionmod.world.ModCommands;
 import com.example.companionmod.world.ServerHooks;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.bus.api.IEventBus;
@@ -20,6 +21,7 @@ import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
@@ -52,6 +54,9 @@ public class CompanionModNeoForge {
         });
         NeoForge.EVENT_BUS.addListener(PlayerEvent.PlayerLoggedOutEvent.class, e -> {
             if (e.getEntity() instanceof ServerPlayer sp) ServerHooks.onPlayerLeave(sp);
+        });
+        NeoForge.EVENT_BUS.addListener(LevelEvent.Unload.class, e -> {
+            if (e.getLevel() instanceof ServerLevel sl) FakePlayerFactory.unloadLevel(sl);
         });
         NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, e -> ServerHooks.onServerStopped());
     }

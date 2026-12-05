@@ -39,6 +39,9 @@ final class CompanionSubtitles {
     private static final class Anim {
         final int id;
         final String text;
+        final long fallbackStartMs;
+        final long fallbackDurationMs;
+        long smoothedMs;
         String[] words;
         float[] reveal;
         float[] sizeMul;     // playful: some words big, some small
@@ -46,15 +49,19 @@ final class CompanionSubtitles {
         float[] driftX;      // sideways drift over the lifetime
         float[] liftMul;     // vertical pace variance
         float[] phase;       // wobble phase (rotation over time)
-        Anim(int id, String text) { this.id = id; this.text = text; }
+        Anim(int id, String text, long nowMs, long fallbackDurationMs) {
+            this.id = id;
+            this.text = text;
+            this.fallbackStartMs = nowMs;
+            this.fallbackDurationMs = Math.max(800, fallbackDurationMs);
+        }
     }
 
     private static final Map<Integer, Anim> ANIMS = new ConcurrentHashMap<>();
     private static String clockText = "";
     private static long durationMs, startedAt, finishedAt;
     private static float progress;
-    private static boolean fallback;
-    private static long smoothedMs;      // per-frame eased view of the (chunky) audio clock
+    private static boolean audioActive;
 
     private CompanionSubtitles() {}
 
@@ -65,8 +72,7 @@ final class CompanionSubtitles {
         startedAt = System.currentTimeMillis();
         finishedAt = 0;
         progress = 0;
-        fallback = false;
-        smoothedMs = 0;
+        audioActive = true;
     }
 
     static synchronized void audioProgress(String text, float value) {
@@ -81,16 +87,12 @@ final class CompanionSubtitles {
 
     static synchronized void fallback(String text) {
         if (text == null || text.isBlank()) return;
-        clockText = text;
-        durationMs = estimateDuration(text);
-        startedAt = System.currentTimeMillis();
-        finishedAt = 0;
-        progress = 0;
-        fallback = true;
-        smoothedMs = 0;
+        if (sameLine(text, clockText)) {
+            audioActive = false;
+        }
     }
 
-    /** Text arrival no longer starts an animation; audioStarted/fallback does. */
+    /** Text arrival no longer starts an animation; per-entity Anim or audioStarted drives the clock. */
     static long startFor(int entityId, int speechId, String text) { return 0L; }
 
     static List<Word> layout(int entityId, int speechId, String text) {
@@ -98,27 +100,32 @@ final class CompanionSubtitles {
             ANIMS.remove(entityId);
             return List.of();
         }
-        long raw = elapsed(text);
-        if (raw < 0) {                        // no audio clock for this line on this client (not the owner,
-            fallback(text);                   // or TTS off): reveal on a timed estimate so bubbles still show
-            raw = elapsed(text);
-        }
-        long elapsed = smoothClock(raw);      // coarse audio ticks -> fluid motion between frames
-        Anim a = ANIMS.computeIfAbsent(entityId, ignored -> new Anim(speechId, text));
-        if (a.id != speechId || !a.text.equals(text)) {
-            a = new Anim(speechId, text);
+        long now = System.currentTimeMillis();
+        Anim a = ANIMS.get(entityId);
+        if (a == null || a.id != speechId || !a.text.equals(text)) {
+            a = new Anim(speechId, text, now, estimateDuration(text));
             ANIMS.put(entityId, a);
         }
+        long[] audio = audioClock(text, now);
+        long lineDurationMs;
+        long rawElapsed;
+        if (audio != null) {
+            rawElapsed = audio[0];
+            lineDurationMs = audio[1];
+        } else {
+            lineDurationMs = a.fallbackDurationMs;
+            rawElapsed = now - a.fallbackStartMs;
+        }
+        long elapsed = smoothClock(a, rawElapsed);      // coarse audio ticks -> fluid motion between frames
         if (a.words == null) build(entityId, a);
 
         List<Word> out = new ArrayList<>(a.words.length);
         for (int i = 0; i < a.words.length; i++) {
-            long age = elapsed - (long) (a.reveal[i] * durationMs);
+            long age = elapsed - (long) (a.reveal[i] * lineDurationMs);
             if (age < 0) break;
             if (age >= LIFE_MS) continue;
             float life = age / (float) LIFE_MS;
-            float travel = Math.min(1, age / (float) LIFE_MS);              // float up slowly for the word's whole life
-            float walk = (1 - (1 - travel) * (1 - travel));                 // ease-out rise/drift fraction
+            float walk = (1 - (1 - travel(age)) * (1 - travel(age)));                 // ease-out rise/drift fraction
             float lift = RISE_PX * a.liftMul[i] * walk;
             float pop = Math.min(1, age / (float) POP_MS);
             float scale = (0.2f + 0.8f * popIn(pop)) * a.sizeMul[i];        // small -> big with a bounce
@@ -134,6 +141,10 @@ final class CompanionSubtitles {
             out.add(new Word(a.words[i], a.driftX[i] * walk, lift, scale, rot, argb));
         }
         return out;
+    }
+
+    private static float travel(long age) {
+        return Math.min(1, age / (float) LIFE_MS);
     }
 
     /** easeOutBack: starts tiny, shoots past full size and settles - the playful pop. */
@@ -157,19 +168,16 @@ final class CompanionSubtitles {
         ANIMS.clear();
         clockText = "";
         finishedAt = 0;
-        smoothedMs = 0;
+        audioActive = false;
     }
 
-    private static synchronized long elapsed(String text) {
-        if (text == null || !sameLine(text, clockText) || clockText.isBlank()) return -1;
-        long now = System.currentTimeMillis();
-        if (finishedAt != 0) return durationMs + now - finishedAt;
+    private static synchronized long[] audioClock(String text, long now) {
+        if (!audioActive || text == null || !sameLine(text, clockText) || clockText.isBlank()) return null;
+        if (finishedAt != 0) return new long[]{durationMs + now - finishedAt, durationMs};
         long wall = now - startedAt;
-        // The timed estimate used to be clamped at durationMs, which froze the last words at a young age forever
-        // (no fade, stuck above the head). Time now keeps running so every word ages out and fades.
-        if (fallback) return wall;
         // Audio mode: if the "stopped" callback never arrives, fall back to wall time after a grace period.
-        return wall > durationMs + 2000 ? wall : (long) (progress * durationMs);
+        long elapsed = wall > durationMs + 2000 ? wall : (long) (progress * durationMs);
+        return new long[]{elapsed, durationMs};
     }
 
     /** The voice queue clips lines to 200 chars, so the audio clock may carry a prefix of the synced line. */
@@ -177,14 +185,14 @@ final class CompanionSubtitles {
         return text.equals(clock) || (clock.length() >= 200 && text.startsWith(clock));
     }
 
-    /** Exponential approach to the raw audio clock; snaps on any backward jump (new line / rewind). */
-    private static synchronized long smoothClock(long target) {
-        if (target < smoothedMs) {
-            smoothedMs = target;
+    /** Exponential approach to the raw clock per entity; snaps on any backward jump (new line / rewind). */
+    private static long smoothClock(Anim a, long target) {
+        if (target < a.smoothedMs) {
+            a.smoothedMs = target;
         } else {
-            smoothedMs = Math.round(smoothedMs + (target - smoothedMs) * CLOCK_EASE);
+            a.smoothedMs = Math.round(a.smoothedMs + (target - a.smoothedMs) * CLOCK_EASE);
         }
-        return smoothedMs;
+        return a.smoothedMs;
     }
 
     private static long estimateDuration(String text) {

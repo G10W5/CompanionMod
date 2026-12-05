@@ -49,12 +49,12 @@ public final class VoiceConfig {
     public boolean dynamicGoals = false;
     /** When true, the companion decides on its own to do small safe things every few minutes. Off by default. */
     public boolean autonomyEnabled = false;
-    /** Keep the chunks around the companion force-loaded, so he keeps mining/working when the player walks away. Off by default. */
-    public boolean forceLoadChunks = false;
+    /** Keep the chunks around the companion force-loaded, so it keeps mining/working when the player walks away or goes offline. */
+    public boolean forceLoadChunks = true;
     /** Rough seconds between two autonomous thoughts. */
     public int autonomyIntervalSeconds = 30;
     /** Bumped whenever defaults change meaningfully; migrates older config files. */
-    public int settingsVersion = 2;
+    public int settingsVersion = 3;
     public int historyTurns = 12;
     public int timeoutSeconds = 60;
     /** Higher = more varied/character replies; 0.3 felt robotic, 0.7 keeps it chatty but on-key. */
@@ -70,7 +70,10 @@ public final class VoiceConfig {
                     if (c.settingsVersion < 2) {          // v2: self-planning was far too trigger-happy (greeting -> "dig diamonds")
                         c.dynamicGoals = false;
                         c.autonomyEnabled = false;
-                        c.settingsVersion = 2;
+                    }
+                    if (c.settingsVersion < 3) {          // v3: chunk loading enabled by default to match server offline tickets
+                        c.forceLoadChunks = true;
+                        c.settingsVersion = 3;
                     }
                     c.save(file); return c;             // re-save so new keys appear in old files
                 }

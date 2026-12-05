@@ -16,8 +16,15 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.UUID;
+
 public final class ShrineSummoner {
+    private static final MultiplayerRules.PerPlayerCooldown SUMMON_COOLDOWN = new MultiplayerRules.PerPlayerCooldown();
+
     private ShrineSummoner() {}
+
+    public static void forget(UUID player) { SUMMON_COOLDOWN.forget(player); }
+    public static void forgetAll() { SUMMON_COOLDOWN.clear(); }
 
     /**
      * One companion per player: reuse the living one (calling it to the shrine) or create a new one.
@@ -25,14 +32,23 @@ public final class ShrineSummoner {
      * unloaded chunk is replaced, and when that chunk loads the stale copy drops its bag and removes itself.
      */
     public static void summon(ServerLevel level, BlockPos shrine, ServerPlayer player) {
+        if (level == null || shrine == null || player == null || player.isSpectator()) return;
+        if (!SUMMON_COOLDOWN.tryAcquire(player.getUUID(), System.currentTimeMillis(), MultiplayerRules.SUMMON_COOLDOWN_MS)) {
+            return;
+        }
         MinecraftServer server = level.getServer();
         Vec3 spot = findSpot(level, shrine);
         CompanionEntity existing = ModContent.findCompanion(server, player.getUUID());
 
         if (existing != null && existing.level() == level) {
+            existing.clearSeekBlock();
+            existing.clearActiveSkill();
+            if (existing.isSleeping()) existing.stopSleeping();
             existing.setPos(spot.x, spot.y, spot.z);
+            existing.setAnchor(existing.blockPosition());
             existing.resetFallDistance();
             existing.getNavigation().stop();
+            existing.refreshChunkTicket();
             player.sendSystemMessage(Component.literal(existing.getName().getString() + " answers the shrine's call."));
             effects(level, spot);
             return;
@@ -47,9 +63,18 @@ public final class ShrineSummoner {
         c.setCustomNameVisible(true);
         if (existing != null) c.copyStateFrom(existing);
         else c.store(new ItemStack(Items.IRON_SWORD));     // goes into the sword slot, so it stays in hand
+        c.setAnchor(c.blockPosition());
+        if (!level.addFreshEntity(c)) {
+            player.sendSystemMessage(Component.literal("Could not summon your companion here."));
+            return;
+        }
         CompanionRegistry.set(server, player.getUUID(), c.getUUID());
-        if (existing != null) existing.discard();          // its bag now lives in the new body
-        level.addFreshEntity(c);
+        ModContent.clearLookupMiss(player.getUUID());
+        if (existing != null) {
+            existing.clearStorageWithoutDrop();
+            existing.discard();                            // its bag now lives in the new body
+        }
+        c.refreshChunkTicket();
         player.sendSystemMessage(Component.literal(existing != null
                 ? "Your companion steps out of the light, carrying everything it had."
                 : "A companion steps out of the light. Press your talk key to speak with it."));

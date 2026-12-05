@@ -3,6 +3,7 @@ package com.example.companionmod.inventory;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.CompanionTools;
 import com.example.companionmod.registry.ModContent;
+import com.example.companionmod.world.MultiplayerRules;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
@@ -70,8 +71,14 @@ public class CompanionInventoryMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return companion == null
-                || (companion.isAlive() && player.distanceToSqr(companion) <= 64.0);
+        if (companion == null) return true;
+        return MultiplayerRules.canOpenOrKeepMenu(
+                player.getUUID(),
+                companion.getOwnerUuid(),
+                companion.isAlive() && !companion.isRemoved(),
+                companion.level() == player.level(),
+                player.distanceToSqr(companion),
+                player.isSpectator());
     }
 
     @Override

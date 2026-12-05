@@ -91,6 +91,7 @@ public final class PlayerActor {
     }
 
     public static boolean canModify(ServerLevel level, CompanionEntity mob, BlockPos pos) {
+        if (mob == null || mob.getOwnerUuid() == null) return false;
         Player owner = mob.getOwner();
         if (owner != null) return level.mayInteract(owner, pos);
         ServerPlayer fake = sync(level, mob, ItemStack.EMPTY, false, false);

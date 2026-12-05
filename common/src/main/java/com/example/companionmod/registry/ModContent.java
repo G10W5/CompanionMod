@@ -5,6 +5,7 @@ import com.example.companionmod.block.CompanionShrineBlock;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.inventory.CompanionInventoryMenu;
 import com.example.companionmod.world.CompanionRegistry;
+import com.example.companionmod.world.MultiplayerRules;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -56,6 +57,8 @@ public final class ModContent {
     public static final MenuType<CompanionInventoryMenu> COMPANION_INV_MENU = new MenuType<>(
             CompanionInventoryMenu::new, FeatureFlags.VANILLA_SET);
 
+    private static final MultiplayerRules.PerPlayerCooldown LOOKUP_MISSES = new MultiplayerRules.PerPlayerCooldown();
+
     private ModContent() {}
 
     public static net.minecraft.resources.Identifier blockId() { return BLOCK_KEY.identifier(); }   // 26.1-CHECK: ResourceKey.location() -> identifier()
@@ -63,6 +66,9 @@ public final class ModContent {
     public static net.minecraft.resources.Identifier entityId() { return ENTITY_KEY.identifier(); }
     public static net.minecraft.resources.Identifier menuId() { return MENU_KEY.identifier(); }
     public static net.minecraft.resources.Identifier ticketId() { return TICKET_KEY.identifier(); }
+
+    public static void clearLookupMiss(UUID owner) { LOOKUP_MISSES.forget(owner); }
+    public static void clearAllLookupMisses() { LOOKUP_MISSES.clear(); }
 
     /**
      * Finds the player's loaded companion. The world registry gives its UUID, so this is an O(1) lookup per level
@@ -74,27 +80,27 @@ public final class ModContent {
         UUID known = CompanionRegistry.get(server, owner);
         if (known != null) {
             for (ServerLevel level : server.getAllLevels()) {
-                if (level.getEntity(known) instanceof CompanionEntity c && c.isAlive()) return c;
+                if (level.getEntity(known) instanceof CompanionEntity c && c.isAlive()
+                        && MultiplayerRules.isRegistryEntryMatching(owner, c.getOwnerUuid())) {
+                    return c;
+                }
             }
             return null;
         }
         // Registry-less fallback scans EVERY entity in EVERY level - command bursts from a player without a
-        // companion (the 16-packet revive storm) used to pay that scan per packet. 1 s negative cache.
+        // companion use a per-owner 1 s negative cache to avoid thrashing across multiple players.
         long now = System.currentTimeMillis();
-        if (owner.equals(lastMissOwner) && now - lastMissAt < 1000) return null;
+        if (LOOKUP_MISSES.isRecent(owner, now, MultiplayerRules.NEGATIVE_LOOKUP_CACHE_MS)) return null;
         for (ServerLevel level : server.getAllLevels()) {
             for (Entity e : level.getAllEntities()) { // 26.1-CHECK: ServerLevel.getAllEntities()
                 if (e instanceof CompanionEntity c && c.isAlive() && owner.equals(c.getOwnerUuid())) {
                     CompanionRegistry.set(server, owner, c.getUUID());
+                    LOOKUP_MISSES.forget(owner);
                     return c;
                 }
             }
         }
-        lastMissOwner = owner;
-        lastMissAt = now;
+        LOOKUP_MISSES.mark(owner, now);
         return null;
     }
-
-    private static UUID lastMissOwner;
-    private static long lastMissAt;
 }

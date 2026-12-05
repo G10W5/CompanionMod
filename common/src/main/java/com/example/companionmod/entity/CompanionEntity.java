@@ -34,6 +34,7 @@ import com.example.companionmod.entity.task.MineTask;
 import com.example.companionmod.entity.task.BuildJob;
 import com.example.companionmod.inventory.CompanionInventoryMenu;
 import com.example.companionmod.world.CompanionChunkTickets;
+import com.example.companionmod.world.MultiplayerRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
@@ -47,6 +48,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
@@ -64,6 +66,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
@@ -126,8 +129,13 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     private static final EntityDataAccessor<Integer> DATA_FOOD = SynchedEntityData.defineId(CompanionEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_AUTONOMY = SynchedEntityData.defineId(CompanionEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_DRIVE = SynchedEntityData.defineId(CompanionEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> DATA_KEEP_CHUNKS = SynchedEntityData.defineId(CompanionEntity.class, EntityDataSerializers.INT);
+    private static final MultiplayerRules.PerPlayerCooldown NON_OWNER_INTERACT_MSG = new MultiplayerRules.PerPlayerCooldown();
     private LivingEntity lastTargetSeen;      // combat chaining: our target as of the previous tick
     private int lastKillAt = -1000;           // when it died: chooseTarget chains to the next enemy for ~10 s
+
+    public static void forgetNonOwnerThrottle(UUID player) { NON_OWNER_INTERACT_MSG.forget(player); }
+    public static void forgetAllNonOwnerThrottles() { NON_OWNER_INTERACT_MSG.clear(); }
 
     /** Aliases the language model is likely to produce -> real block ids or family ids. */
     private static final Map<String, String> BLOCK_ALIASES = Map.ofEntries(
@@ -424,6 +432,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         builder.define(DATA_FOOD, 20);
         builder.define(DATA_AUTONOMY, 0);
         builder.define(DATA_DRIVE, BrainRules.Drive.STANDBY.ordinal());
+        builder.define(DATA_KEEP_CHUNKS, 1);
     }
 
     @Override
@@ -480,7 +489,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         foodTickTimer = Math.max(0, in.getIntOr("FoodTickTimer", 0));
         lastSyncedFood = foodData.getFoodLevel();
         entityData.set(DATA_FOOD, lastSyncedFood);
-        keepChunkLoaded = in.getBooleanOr("KeepChunkLoaded", true);
+        setKeepChunkLoaded(in.getBooleanOr("KeepChunkLoaded", true));
         setAutonomyEnabled(in.getBooleanOr("Autonomy", false));
         boolean injured = in.getBooleanOr("Injured", false);
         injuredLeftTicks = in.getIntOr("InjuredLeft", 0);
@@ -498,6 +507,11 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
 
     public boolean isAutonomyEnabled() { return entityData.get(DATA_AUTONOMY) != 0; }
     public void setAutonomyEnabled(boolean value) { entityData.set(DATA_AUTONOMY, value ? 1 : 0); }
+
+    public void setKeepChunkLoaded(boolean value) {
+        this.keepChunkLoaded = value;
+        entityData.set(DATA_KEEP_CHUNKS, value ? 1 : 0);
+    }
 
     public BrainRules.Drive currentDrive() {
         BrainRules.Drive[] values = BrainRules.Drive.values();
@@ -640,7 +654,15 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     /** Works on both sides (the synced string), used by the client to find "my" companion. */
     public boolean isOwnedBy(String uuidString) { return !uuidString.isEmpty() && uuidString.equals(entityData.get(DATA_OWNER)); }
     public Player getOwner() { return ownerUuid == null ? null : level().getPlayerByUUID(ownerUuid); }
-    public boolean isOwner(Player p) { return ownerUuid != null && ownerUuid.equals(p.getUUID()); }
+    public ServerPlayer getOnlineOwner() {
+        if (ownerUuid == null || !(level() instanceof ServerLevel sl) || sl.getServer() == null) return null;
+        return sl.getServer().getPlayerList().getPlayer(ownerUuid);
+    }
+    public boolean isOwner(Player p) {
+        if (p == null) return false;
+        if (ownerUuid != null) return ownerUuid.equals(p.getUUID());
+        return level().isClientSide() && isOwnedBy(p.getStringUUID());
+    }
 
     // ------------------------------------------------------------------ orders
 
@@ -649,6 +671,10 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     }
 
     public void applyCommand(CompanionCommand cmd, ServerPlayer from, String target) {
+        if (from != null && !MultiplayerRules.canControlCompanion(
+                from.getUUID(), ownerUuid, from.isAlive(), from.isSpectator())) {
+            return;
+        }
         // An EXPLICIT player order re-funds the autonomous roadblock budget (plan steps keep it: they are
         // the companion's own initiative, not confirmation).
         if (from != null && !applyingPlanStep) autoResumeCount = 0;
@@ -730,12 +756,12 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             case CHUNKS -> {
                 // Settings toggle (also voicable): keep the companion's own chunk loaded even while offline.
                 String f = target == null ? "" : target.trim().toLowerCase(java.util.Locale.ROOT);
-                if (f.equals("off") || f.equals("false") || f.equals("0") || f.equals("disable")) keepChunkLoaded = false;
-                else if (f.equals("on") || f.equals("true") || f.equals("1") || f.equals("enable")) keepChunkLoaded = true;
-                else keepChunkLoaded = !keepChunkLoaded;
+                if (f.equals("off") || f.equals("false") || f.equals("0") || f.equals("disable")) setKeepChunkLoaded(false);
+                else if (f.equals("on") || f.equals("true") || f.equals("1") || f.equals("enable")) setKeepChunkLoaded(true);
+                else setKeepChunkLoaded(!forceChunks());
                 if (level() instanceof ServerLevel sl) {
-                    if (keepChunkLoaded) CompanionChunkTickets.update(sl, getUUID(), chunkPosition());
-                    else CompanionChunkTickets.release(sl, getUUID());
+                    if (forceChunks()) CompanionChunkTickets.update(sl, getUUID(), chunkPosition());
+                    else CompanionChunkTickets.releaseOrPurge(sl, getUUID(), chunkPosition());
                 }
             }
             case AUTONOMY -> {
@@ -849,8 +875,12 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             case FEMININE -> setFeminine(true);
             case MASCULINE -> setFeminine(false);
             case REVIVE -> {
-                // Must be the owner and actually next to the body (the client sends pulses while holding right click).
-                if (from != null && isOwner(from) && from.distanceToSqr(this) <= 49.0) revivePulse();
+                // Must be the owner, injured, alive, same dimension, non-spectator, and next to the body.
+                if (from != null && MultiplayerRules.canRevive(
+                        from.getUUID(), ownerUuid, isInjured(), isAlive(),
+                        from.level() == level(), from.distanceToSqr(this), from.isSpectator())) {
+                    revivePulse();
+                }
             }
             case PLAN -> { lastPlanJson = target == null ? "" : target; planner.accept(target, this, tickCount); }
             case CONTINUE -> {
@@ -909,8 +939,15 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         }
     }
 
-    /** Opens the companion's 26-slot inventory (armor / tools / storage) in a custom screen. */
+    /** Opens the companion's 41-slot inventory if called by its nearby alive owner. */
     public void openInventory(ServerPlayer player) {
+        if (player == null || !isOwner(player)) return;
+        if (!MultiplayerRules.canOpenOrKeepMenu(
+                player.getUUID(), ownerUuid, isAlive() && !isRemoved(),
+                player.level() == level(), player.distanceToSqr(this), player.isSpectator())) {
+            player.sendOverlayMessage(Component.literal("Move closer to open your companion's inventory."));
+            return;
+        }
         player.openMenu(new SimpleMenuProvider(
                 (id, inv, p) -> new CompanionInventoryMenu(id, inv, this),
                 Component.literal(getName().getString() + "'s Inventory")));
@@ -1288,8 +1325,47 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
 
     // ------------------------------------------------------------------ targeting (called by CompanionTargetGoal)
 
+    public boolean canAttackEntity(LivingEntity e, Player owner) {
+        if (e == null || !e.isAlive()) return false;
+        boolean targetIsSelf = e == this;
+        boolean targetIsOwner = e == owner || (ownerUuid != null && ownerUuid.equals(e.getUUID()));
+        boolean targetIsCompanion = e instanceof CompanionEntity;
+        boolean targetIsPlayer = e instanceof Player;
+        boolean creativeOrSpectator = e instanceof Player p && (p.isCreative() || p.isSpectator());
+        boolean pvpEnabled = level() instanceof ServerLevel sl
+                && Boolean.TRUE.equals(sl.getGameRules().get(GameRules.PVP));
+        ServerPlayer serverOwner = getOnlineOwner();
+
+        boolean ownedByOwner = false;
+        boolean tamedByOther = false;
+        boolean ownerCanHarmTarget = false;
+
+        if (e instanceof OwnableEntity ownable) {
+            var ref = ownable.getOwnerReference();
+            if (ref != null) {
+                UUID petOwner = ref.getUUID();
+                if (ownerUuid != null && ownerUuid.equals(petOwner)) {
+                    ownedByOwner = true;
+                } else if (petOwner != null) {
+                    tamedByOther = true;
+                    if (pvpEnabled && serverOwner != null && level() instanceof ServerLevel sl && sl.getServer() != null) {
+                        ServerPlayer otherOwner = sl.getServer().getPlayerList().getPlayer(petOwner);
+                        ownerCanHarmTarget = otherOwner != null && serverOwner.canHarmPlayer(otherOwner);
+                    }
+                }
+            }
+        }
+        if (e instanceof ServerPlayer sp && pvpEnabled && serverOwner != null) {
+            ownerCanHarmTarget = serverOwner.canHarmPlayer(sp);
+        }
+
+        return MultiplayerRules.canCompanionTargetEntity(
+                targetIsSelf, targetIsOwner, targetIsCompanion, targetIsPlayer,
+                creativeOrSpectator, ownedByOwner, tamedByOther, pvpEnabled, ownerCanHarmTarget);
+    }
+
     public boolean isValidTarget(LivingEntity e, Player owner) {
-        return e != this && e != owner && e.isAlive() && e instanceof Enemy && !(e instanceof CompanionEntity);
+        return e instanceof Enemy && canAttackEntity(e, owner);
     }
 
     /** Resolves "attack this creeper" style orders. Accepts a mob name, entity id, or "nearest". */
@@ -1302,7 +1378,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
 
         double radius = 40.0;
         List<LivingEntity> candidates = level().getEntitiesOfClass(LivingEntity.class,
-                owner.getBoundingBox().inflate(radius), e -> e != this && e != owner && e.isAlive());
+                owner.getBoundingBox().inflate(radius), e -> canAttackEntity(e, owner));
         LivingEntity best = null;
         double bestD = Double.MAX_VALUE;
         for (LivingEntity e : candidates) {
@@ -1336,7 +1412,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                     && isValidTarget(b, owner) && owner.distanceToSqr(b) < 30 * 30) return b;
         }
         LivingEntity c = getLastHurtByMob();
-        if (c != null && c.isAlive() && c != owner && !(c instanceof CompanionEntity) && !(c instanceof Player) && visibleOrAggro(c, owner)) return c;
+        if (c != null && canAttackEntity(c, owner) && !(c instanceof Player) && visibleOrAggro(c, owner)) return c;
 
         boolean mining = mineTask().running();
         // While a mining job is running, only an adjacent threat interrupts it (a far zombie must not stall the dig).
@@ -1436,10 +1512,15 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 // attackers; DEFENSIVE keeps the distance rule (joins only when closer).
                 claim = stance() == Stance.GUARD || distanceToSqr(m) < owner.distanceToSqr(m);
             } else {
-                // Stale far target: the monster keeps 'attacking' something 30 blocks away it can never reach
-                // and just stands there. Pull it back when it is closer to US than to that old target - but
-                // never steal a fight from the OWNER (guard stance keeps its own owner-steal rule above).
-                claim = cur != owner && distanceToSqr(m) < cur.distanceToSqr(m) && distanceToSqr(m) <= 16 * 16;
+                // Stale far target: only steal if allowed by multiplayer aggro rules (never ping-pong companions or steal close fights).
+                claim = MultiplayerRules.shouldClaimMonsterTarget(
+                        cur == this,
+                        owner != null && cur == owner,
+                        cur instanceof CompanionEntity,
+                        cur instanceof Player,
+                        stance() == Stance.GUARD,
+                        distanceToSqr(m),
+                        cur.distanceToSqr(m));
             }
             if (!claim) continue;
             m.setTarget(this);
@@ -1447,14 +1528,16 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         }
     }
 
-    /** Settings state (client syncs the config value through the CHUNKS command). */
-    public boolean forceChunks() { return keepChunkLoaded; }
+    /** Settings state (client reads synced entity data; server syncs via CHUNKS command). */
+    public boolean forceChunks() { return entityData.get(DATA_KEEP_CHUNKS) != 0; }
+
+    public void refreshChunkTicket() { updateChunkTicket(); }
 
     /** Keeps the companion's chunk entity-ticking via a persisted custom TicketType. */
     private void updateChunkTicket() {
         if (!(level() instanceof ServerLevel level)) return;
         if (keepChunkLoaded) CompanionChunkTickets.update(level, getUUID(), chunkPosition());
-        else CompanionChunkTickets.release(level, getUUID());
+        else CompanionChunkTickets.releaseOrPurge(level, getUUID(), chunkPosition());
     }
 
     /** Farthest recent trail position at least 5 blocks away: the 'backtrack' destination, or null. */
@@ -1481,7 +1564,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         // Release ONLY on permanent removal or dimension change; UNLOADED_TO_CHUNK preserves the persisted ticket.
         if ((reason.shouldDestroy() || reason == RemovalReason.CHANGED_DIMENSION)
                 && level() instanceof ServerLevel sl) {
-            CompanionChunkTickets.release(sl, getUUID());
+            CompanionChunkTickets.releaseOrPurge(sl, getUUID(), chunkPosition());
         }
         super.remove(reason);
     }
@@ -1702,7 +1785,9 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 break outer;
             }
         }
-        if (level() instanceof ServerLevel sl) CompanionChunkTickets.release(sl, getUUID());
+        if (level() instanceof ServerLevel sl) {
+            CompanionChunkTickets.releaseOrPurge(sl, getUUID(), chunkPosition());
+        }
         getNavigation().stop();
         resetFallDistance();
         Entity moved = this.teleport(new TeleportTransition(dest, spot, Vec3.ZERO, getYRot(), getXRot(), TeleportTransition.DO_NOTHING));
@@ -1710,6 +1795,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             c.setAnchor(c.blockPosition());
             if (c.ownerUuid != null) {
                 CompanionRegistry.set(newLevel.getServer(), c.ownerUuid, c.getUUID());
+                com.example.companionmod.registry.ModContent.clearLookupMiss(c.ownerUuid);
             }
             if (c.keepChunkLoaded) {
                 CompanionChunkTickets.update(newLevel, c.getUUID(), c.chunkPosition());
@@ -1852,7 +1938,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         // the clock every tick; do the same here, BEFORE the client early-out (the client is what renders it).
         updateSwingTime();
         if (level().isClientSide()) return;
-        if (!registryChecked) {
+        if (!registryChecked || tickCount % 100 == 0) {
             registryChecked = true;
             if (!claimRegistry()) return;       // stale duplicate: it dropped its bag and removed itself
         }
@@ -1879,7 +1965,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             tickHunger(sl);
             brain.tick(sl);
             locomotion.tick(sl);
-            if (tickCount % 20 == 0) updateChunkTicket();
+            if (tickCount == 1 || tickCount % 20 == 0) updateChunkTicket();
             // Cross-dimension catch-up teleport (only when following and idle from mining/building/explicit skills).
             if (moveMode() == MoveMode.FOLLOW && !isInjured() && !isSitting()
                     && !mineTask.running() && !blueprint.running() && !hasExplicitActiveSkill() && ownerUuid != null) {
@@ -1983,6 +2069,19 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             if (!source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return false;
             return super.hurtServer(level, source, amount);
         }
+        Player attacker = source.getEntity() instanceof Player p ? p : null;
+        if (attacker != null) {
+            boolean bypass = source.is(DamageTypeTags.BYPASSES_INVULNERABILITY);
+            boolean pvp = Boolean.TRUE.equals(level.getGameRules().get(GameRules.PVP));
+            ServerPlayer onlineOwner = getOnlineOwner();
+            boolean canHarmOwner = attacker instanceof ServerPlayer sp
+                    && onlineOwner != null
+                    && sp.canHarmPlayer(onlineOwner);
+            if (!MultiplayerRules.canHurtCompanion(
+                    attacker.getUUID(), ownerUuid, bypass, pvp, onlineOwner != null, canHarmOwner)) {
+                return false;
+            }
+        }
         // Friendly fire enabled: the owner can hurt the companion just like another player can.
         // Lethal damage still uses the normal downed/revive flow (and a downed companion is invulnerable).
         boolean hurt = super.hurtServer(level, source, amount);
@@ -2010,7 +2109,23 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         super.die(source);
     }
 
-    // Right-clicking the model is intentionally disabled: all orders come from the radial menu or voice.
+    @Override
+    public boolean canBeLeashed() { return false; }
+
+    @Override
+    public InteractionResult interact(Player player, InteractionHand hand, Vec3 location) {
+        if (!isOwner(player)) {
+            if (player instanceof ServerPlayer sp
+                    && NON_OWNER_INTERACT_MSG.tryAcquire(
+                            sp.getUUID(), System.currentTimeMillis(), MultiplayerRules.NON_OWNER_INTERACT_COOLDOWN_MS)) {
+                sp.sendOverlayMessage(Component.literal("This companion belongs to someone else."));
+            }
+            return InteractionResult.CONSUME;
+        }
+        // Right-clicking the model intentionally opens no GUI (orders come from radial/voice; hold use revives);
+        // CONSUME prevents Name Tag / Lead item fallthrough in Player.interactOn.
+        return InteractionResult.CONSUME;
+    }
 
     @Override
     public boolean removeWhenFarAway(double distSq) { return false; }
@@ -2077,11 +2192,20 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     private boolean claimRegistry() {
         if (ownerUuid == null || !(level() instanceof ServerLevel sl)) return true;
         UUID registered = CompanionRegistry.get(sl.getServer(), ownerUuid);
-        if (registered == null) { CompanionRegistry.set(sl.getServer(), ownerUuid, getUUID()); return true; }
-        if (registered.equals(getUUID())) return true;
-        dropStorageAndClear();
-        discard();
-        return false;
+        return switch (MultiplayerRules.evaluateRegistryClaim(getUUID(), ownerUuid, registered)) {
+            case REGISTER_AS_OWNER_COMPANION -> {
+                CompanionRegistry.set(sl.getServer(), ownerUuid, getUUID());
+                com.example.companionmod.registry.ModContent.clearLookupMiss(ownerUuid);
+                yield true;
+            }
+            case KEEP -> true;
+            case DISCARD_STALE_COPY -> {
+                CompanionChunkTickets.releaseOrPurge(sl, getUUID(), chunkPosition());
+                dropStorageAndClear();
+                discard();
+                yield false;
+            }
+        };
     }
 
     /** Mobs that were already chasing the body (or remember it as their attacker) let go of it. */
@@ -2103,6 +2227,11 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     /** Drops the whole bag and the mirrored gear on the ground, and empties them so nothing can be dropped twice. */
     private void dropStorageAndClear() {
         Containers.dropContents(level(), this, storage);
+        clearStorageWithoutDrop();
+    }
+
+    /** Empties the bag & mirrored equipment without dropping (only after state was copied to a replacement body). */
+    public void clearStorageWithoutDrop() {
         storage.clearContent();
         setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
         setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
@@ -2119,7 +2248,9 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         foodTickTimer = other.foodTickTimer;
         lastSyncedFood = foodData.getFoodLevel();
         entityData.set(DATA_FOOD, lastSyncedFood);
-        keepChunkLoaded = other.keepChunkLoaded;
+        setKeepChunkLoaded(other.forceChunks());
+        setAutonomyEnabled(other.isAutonomyEnabled());
+        setPickupEnabled(other.isPickupEnabled());
         if (other.hasCustomName()) setCustomName(other.getCustomName());
         setSkin(other.skin());
         setFeminine(other.isFeminine());
