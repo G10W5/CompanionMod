@@ -2,6 +2,7 @@ package com.example.companionmod.registry;
 
 import com.example.companionmod.CompanionMod;
 import com.example.companionmod.block.CompanionShrineBlock;
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.inventory.CompanionInventoryMenu;
 import com.example.companionmod.world.CompanionRegistry;
@@ -54,7 +55,7 @@ public final class ModContent {
 
     private static final ResourceKey<MenuType<?>> MENU_KEY = ResourceKey.create(Registries.MENU, CompanionMod.id("companion_inventory"));
     /** The supplier is the client-side factory (shadow container); the server creates menus with the entity directly. */
-    public static final MenuType<CompanionInventoryMenu> COMPANION_INV_MENU = new MenuType<>(
+    public static final MenuType<CompanionInventoryMenu> COMPANION_INV_MENU = McCompat.newMenuType(
             CompanionInventoryMenu::new, FeatureFlags.VANILLA_SET);
 
     private static final MultiplayerRules.PerPlayerCooldown LOOKUP_MISSES = new MultiplayerRules.PerPlayerCooldown();

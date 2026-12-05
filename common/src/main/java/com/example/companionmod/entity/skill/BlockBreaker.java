@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.skill;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.CompanionProtection;
 import com.example.companionmod.entity.actor.PlayerActor;
@@ -47,7 +48,7 @@ public final class BlockBreaker {
         this.damage = 0f;
         this.swingTicks = 0;
         mob.companionLook().lookAt(MovementRules.LookPriority.ACTION, target, 8);
-        mob.swing(InteractionHand.MAIN_HAND, true);
+        McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
         return true;
     }
 
@@ -66,7 +67,7 @@ public final class BlockBreaker {
         mob.getNavigation().stop();
         mob.companionLook().lookAt(MovementRules.LookPriority.ACTION, target, 8);
         mob.equipBestToolFor(st);
-        if (++swingTicks % 4 == 1) mob.swing(InteractionHand.MAIN_HAND, true);
+        if (++swingTicks % 4 == 1) McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
         float step = PlayerActor.destroyProgressPerTick(level, mob, target);
         if (step <= 0f) {
             cancel(level, mob);

@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.ai;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.HungerRules;
 import com.example.companionmod.entity.actor.PlayerActor;
@@ -108,7 +109,7 @@ public class CompanionFollowGoal extends Goal {
                     breakTicks = 0;
                     mob.equipBestToolFor(level.getBlockState(next));
                     mob.companionLook().lookAt(MovementRules.LookPriority.ACTION, next, 8);
-                    mob.swing(InteractionHand.MAIN_HAND, true);
+                    McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
                     return;
                 }
                 if (breachQueue.isEmpty()) {
@@ -184,7 +185,7 @@ public class CompanionFollowGoal extends Goal {
         mob.getNavigation().stop();
         mob.companionLook().lookAt(MovementRules.LookPriority.ACTION, breaking, 8);
         mob.equipBestToolFor(st);
-        if (++breakTicks % 4 == 1) mob.swing(InteractionHand.MAIN_HAND, true);
+        if (++breakTicks % 4 == 1) McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
         float step = PlayerActor.destroyProgressPerTick(level, mob, breaking);
         if (step <= 0f) {
             cancelFollowBreak(level);

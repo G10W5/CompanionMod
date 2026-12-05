@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.skill;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -44,7 +45,7 @@ public class SortBagSkill implements CompanionSkill {
             return SkillResult.fail("already_sorted");
         }
         mob.refreshEquipment();
-        mob.swing(InteractionHand.MAIN_HAND, true);
+        McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
         level.playSound(null, mob.blockPosition(), SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.45f, 1.15f);
         return SkillResult.success("Sorted my bag");
     }

@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.actor;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.core.BlockPos;
@@ -174,7 +175,7 @@ public final class PlayerActor {
         try {
             InteractionResult res = fake.gameMode.useItemOn(fake, level, stack, InteractionHand.MAIN_HAND, hit);
             if (res.consumesAction()) {
-                mob.swing(InteractionHand.MAIN_HAND, true);
+                McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
                 mob.addFoodExhaustion(0.002f);
                 return true;
             }
@@ -202,7 +203,7 @@ public final class PlayerActor {
                 level.playSound(null, pos, st.getPlaceSound(), SoundSource.BLOCKS,
                         (st.getVolume() + 1.0f) / 2.0f, st.getPitch() * 0.8f);
                 level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(fake != null ? fake : mob, targetState));
-                mob.swing(InteractionHand.MAIN_HAND, true);
+                McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
                 mob.addFoodExhaustion(0.002f);
             }
             return placed;
@@ -226,7 +227,7 @@ public final class PlayerActor {
             BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
             InteractionResult res = fake.gameMode.useItemOn(fake, level, ItemStack.EMPTY, InteractionHand.MAIN_HAND, hit);
             if (res.consumesAction()) {
-                mob.swing(InteractionHand.MAIN_HAND, true);
+                McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
                 return true;
             }
             return false;

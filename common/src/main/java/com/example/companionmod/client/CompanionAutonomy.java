@@ -35,7 +35,6 @@ public final class CompanionAutonomy {
 
     private static VoiceConfig cfg;
     private static PlanningBackend backend;
-    private static volatile long nextThinkAt;
     private static volatile boolean busy;
     private static volatile String goal = "";
     private static volatile long goalUntil;
@@ -178,7 +177,6 @@ public final class CompanionAutonomy {
         final String ctx = context(mc);
         final long ticket = GENERATION.incrementAndGet();
         busy = true;
-        nextThinkAt = System.currentTimeMillis() + 60_000L;
         WORKER.execute(() -> {
             try {
                 PlanParser.Plan plan = backend.planGoal(text, ctx);
@@ -216,7 +214,6 @@ public final class CompanionAutonomy {
         busy = false;
         goal = "";
         goalUntil = 0;
-        nextThinkAt = System.currentTimeMillis() + 60_000L;
         nextCommentAtMs = System.currentTimeMillis() + IdleComments.LLM_COMMENT_COOLDOWN_MS;
     }
 
@@ -231,7 +228,6 @@ public final class CompanionAutonomy {
         busy = false;
         goal = "";
         goalUntil = 0;
-        nextThinkAt = System.currentTimeMillis() + 20_000L;
         lastSpeechId = -1;
         lastSpeechAtMs = 0L;
         nextCommentAtMs = 0L;

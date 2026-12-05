@@ -207,7 +207,7 @@ final class CompanionDropdowns {
         boolean inList = mx >= L.x() && mx < L.x() + L.w() && my >= L.y() && my < L.y() + L.h();
         if (inList) {
             int sbw = L.total() > L.rows() ? 6 : 0;
-            if (button == 0 && mx < L.x() + L.w() - sbw) {
+            if (ClientCompat.isLeftClick(button) && mx < L.x() + L.w() - sbw) {
                 int i = (int) ((my - L.y() - 1) / ROW_H);
                 int idx = d.scroll + i;
                 List<Option> opts = shown(d);

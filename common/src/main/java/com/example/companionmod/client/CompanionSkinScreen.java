@@ -73,7 +73,7 @@ public final class CompanionSkinScreen extends Screen {
     }
 
     private void back() {
-        if (this.minecraft != null) this.minecraft.setScreen(parent);   // null parent = close
+        ClientCompat.setScreen(this.minecraft, parent);   // null parent = close
     }
 
     @Override

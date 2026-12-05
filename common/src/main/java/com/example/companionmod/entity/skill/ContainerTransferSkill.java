@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.skill;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.CompanionProtection;
 import com.example.companionmod.entity.CompanionTools;
@@ -148,7 +149,7 @@ public class ContainerTransferSkill implements CompanionSkill {
             return SkillResult.fail("player_busy");
         }
 
-        mob.swing(InteractionHand.MAIN_HAND, true);
+        McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
         BlockEntity be = level.getBlockEntity(targetPos);
         SoundEvent openSound = be instanceof BarrelBlockEntity ? SoundEvents.BARREL_OPEN : SoundEvents.CHEST_OPEN;
         level.playSound(null, targetPos, openSound, SoundSource.BLOCKS, 0.5f, 1.0f);

@@ -82,7 +82,7 @@ public class CompanionFindBlockScreen extends Screen {
         this.addRenderableWidget(Button.builder(Component.literal("Find & Mine"), b -> find())
                 .pos(ix, py + panelH - 52).size(iw, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("Back"), b -> {
-            if (this.minecraft != null) this.minecraft.setScreen(new CompanionRadialScreen());
+            ClientCompat.setScreen(this.minecraft, new CompanionRadialScreen());
         }).pos(ix, py + panelH - 27).size(iw, 20).build());
     }
 
@@ -122,12 +122,12 @@ public class CompanionFindBlockScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         // Interactable scrollbar: press anywhere on the bar = jump the thumb there and start dragging.
-        if (event.button() == 0 && inBar(event.x(), event.y()) && chipMax() > 0) {
+        if (ClientCompat.isLeftClick(event.button()) && inBar(event.x(), event.y()) && chipMax() > 0) {
             barTo((int) event.x());
             barDrag = true;
             return true;
         }
-        if (event.button() == 0 && event.x() >= ix - 2 && event.x() < ix + iw + 2
+        if (ClientCompat.isLeftClick(event.button()) && event.x() >= ix - 2 && event.x() < ix + iw + 2
                 && event.y() >= chipTop() - 2 && event.y() < chipTop() + 22) {
             int x = ix - chipScroll;
             for (String[] e : QUICK) {
@@ -170,7 +170,7 @@ public class CompanionFindBlockScreen extends Screen {
             if (count < 1 || count > 64) { status = "Amount must be 1-64 (blank = default)."; return; }
         }
         ClientVoice.send("seek_block", "", count > 0 ? id + ":" + count : id);
-        if (this.minecraft != null) this.minecraft.setScreen(null);
+        ClientCompat.setScreen(this.minecraft, null);
     }
 
     @Override

@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.skill;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.CompanionProtection;
 import com.example.companionmod.entity.actor.PlayerActor;
@@ -18,7 +19,6 @@ import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlastFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.entity.FuelValues;
 import net.minecraft.world.level.block.entity.SmokerBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
@@ -175,7 +175,7 @@ public class SmeltSkill implements CompanionSkill {
             furnace.setChanged();
             mob.storage().setChanged();
             mob.refreshEquipment();
-            mob.swing(InteractionHand.MAIN_HAND, true);
+            McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
             level.playSound(null, furnacePos, SoundEvents.FURNACE_FIRE_CRACKLE, SoundSource.BLOCKS, 0.7f, 1.0f);
         }
 
@@ -243,14 +243,13 @@ public class SmeltSkill implements CompanionSkill {
             CompanionEntity mob,
             AbstractFurnaceBlockEntity furnace,
             ItemStack curFuel) {
-        FuelValues fuels = level.fuelValues();
         int best = -1;
         int bestPriority = Integer.MAX_VALUE;
         for (int i = 0; i < CompanionEntity.INV_SIZE; i++) {
             ItemStack st = mob.storage().getItem(i);
             if (st.isEmpty()) continue;
             if (!curFuel.isEmpty() && !ItemStack.isSameItemSameComponents(curFuel, st)) continue;
-            if (!fuels.isFuel(st) || !furnace.canPlaceItem(SLOT_FUEL, st)) continue;
+            if (!McCompat.isFurnaceFuel(level, st) || !furnace.canPlaceItem(SLOT_FUEL, st)) continue;
             String path = BuiltInRegistries.ITEM.getKey(st.getItem()).getPath();
             int pri = SkillRules.fuelPriority(path);
             if (pri < 0) continue;

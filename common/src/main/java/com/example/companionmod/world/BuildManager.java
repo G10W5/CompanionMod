@@ -14,7 +14,6 @@ import com.example.companionmod.registry.ModContent;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleOptions;
@@ -112,13 +111,12 @@ public final class BuildManager {
     }
 
     /**
-     * "build a stone tower" by voice / plan step. Returns false when the words name an old JSON schematic, so the
-     * existing CompanionBuildGoal keeps handling those.
+     * "build a stone tower" by voice / plan step. Starts a matching .nbt file if one exists,
+     * otherwise turns the description into a generator spec.
      */
     public static boolean startFromText(ServerPlayer p, String text) {
         String name = BuildSources.sanitize(text);
         if (BuildSources.hasFile(name)) { begin(p, "file", name); return true; }
-        if (BuildSources.hasLegacyJson(name)) return false;
         BuildSpec spec = SpecParser.heuristic(text);
         begin(p, "spec", SpecParser.toJson(spec));
         return true;
@@ -406,10 +404,9 @@ public final class BuildManager {
         return m;
     }
 
-    /** 26.1-CHECK: ClickEvent became a set of records in 1.21.5 (ClickEvent.RunCommand). */
     private static Component button(String label, String command) {
         return Component.literal("[" + label + "]")
-                .withStyle(s -> s.withClickEvent(new ClickEvent.RunCommand(command)).withColor(ChatFormatting.AQUA));
+                .withStyle(s -> s.withClickEvent(new ClickEvent.RunCommand(command)).withColor(0x55FFFF));
     }
 
     // ------------------------------------------------------------------ lifecycle

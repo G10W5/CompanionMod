@@ -8,7 +8,6 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * Type any goal in plain words; the AI turns it into a plan. Same grey bevelled panel style as Settings /
@@ -103,12 +102,12 @@ public class CompanionGoalScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         // Interactable scrollbar: press anywhere on the bar = jump the thumb there and start dragging.
-        if (event.button() == 0 && inBar(event.x(), event.y()) && chipMax() > 0) {
+        if (ClientCompat.isLeftClick(event.button()) && inBar(event.x(), event.y()) && chipMax() > 0) {
             barTo((int) event.x());
             barDrag = true;
             return true;
         }
-        if (event.button() == 0 && event.x() >= ix - 2 && event.x() < ix + iw + 2
+        if (ClientCompat.isLeftClick(event.button()) && event.x() >= ix - 2 && event.x() < ix + iw + 2
                 && event.y() >= chipTop() - 2 && event.y() < chipTop() + 22) {
             int x = ix - chipScroll;
             for (String idea : IDEAS) {
@@ -139,18 +138,18 @@ public class CompanionGoalScreen extends Screen {
     private void submit() {
         String text = fieldValue == null ? "" : fieldValue.trim();
         if (!text.isEmpty()) CompanionAutonomy.requestGoal(text);
-        if (this.minecraft != null) this.minecraft.setScreen(null);
+        ClientCompat.setScreen(this.minecraft, null);
     }
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) { submit(); return true; }
+        if (ClientCompat.isEnter(event)) { submit(); return true; }
         return super.keyPressed(event);
     }
 
     @Override
     public void onClose() {
-        if (this.minecraft != null) this.minecraft.setScreen(parent);
+        ClientCompat.setScreen(this.minecraft, parent);
     }
 
     @Override

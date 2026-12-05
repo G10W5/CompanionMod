@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.skill;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.CompanionProtection;
 import com.example.companionmod.entity.actor.PlayerActor;
@@ -87,7 +88,7 @@ public class LightDarkSpotSkill implements CompanionSkill {
             return SkillResult.fail("no_torch");
         }
         if (PlayerActor.placeBlockFromSlot(level, mob, slot, targetPos)) {
-            mob.swing(InteractionHand.MAIN_HAND, true);
+            McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
             return SkillResult.success("Lit a dark spot");
         }
         return SkillResult.fail("cannot_place");

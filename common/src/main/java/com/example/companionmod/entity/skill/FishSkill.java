@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.skill;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.movement.MovementRules;
 import net.minecraft.core.BlockPos;
@@ -88,7 +89,7 @@ public class FishSkill implements CompanionSkill {
             case 0 -> {
                 phase = 1;
                 phaseTicks = CAST_TICKS;
-                mob.swing(InteractionHand.MAIN_HAND);
+                McCompat.swing(mob, InteractionHand.MAIN_HAND);
                 mob.playSound(SoundEvents.FISHING_BOBBER_THROW, 1.0f, 1.0f);
             }
             case 1 -> {

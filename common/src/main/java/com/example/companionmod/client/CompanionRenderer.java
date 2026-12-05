@@ -179,7 +179,7 @@ public class CompanionRenderer extends HumanoidMobRenderer<CompanionEntity, Comp
         float swim = state.swimAmount;
         if (swim > 0.001f) {
             float targetPitch = state.isInWater ? -90.0f - state.xRot : -90.0f;
-            poseStack.mulPose(Axis.XP.rotationDegrees(Mth.lerp(swim, 0f, targetPitch)));
+            ClientCompat.rotatePose(poseStack, Axis.XP.rotationDegrees(Mth.lerp(swim, 0f, targetPitch)));
             if (state.isVisuallySwimming) poseStack.translate(0.0f, -1.0f, 0.3f);
         }
     }
@@ -220,7 +220,7 @@ public class CompanionRenderer extends HumanoidMobRenderer<CompanionEntity, Comp
 
         poseStack.pushPose();
         poseStack.translate(0.0, state.boundingBoxHeight + 0.2f, 0.0);    // starts right above the head (was +0.45)
-        poseStack.mulPose(camera.orientation);
+        ClientCompat.rotatePose(poseStack, camera.orientation);
         poseStack.scale(SUBTITLE_SCALE, -SUBTITLE_SCALE, SUBTITLE_SCALE);
 
         for (CompanionSubtitles.Word w : words) {
@@ -231,7 +231,7 @@ public class CompanionRenderer extends HumanoidMobRenderer<CompanionEntity, Comp
             int bubble = (Math.min(255, a * 200 / 255) << 24) | 0x14181E;   // each word gets its own bubble
             poseStack.pushPose();
             poseStack.translate(w.x(), -w.y(), 0.0);                       // positive lift = upward
-            if (Math.abs(w.rotDeg()) > 0.01f) poseStack.mulPose(Axis.ZP.rotationDegrees(w.rotDeg()));
+            if (Math.abs(w.rotDeg()) > 0.01f) ClientCompat.rotatePose(poseStack, Axis.ZP.rotationDegrees(w.rotDeg()));
             poseStack.scale(s, s, 1.0f);
             collector.submitText(poseStack, -wordW / 2.0f, 0.0f, seq, false,
                     Font.DisplayMode.SEE_THROUGH, state.lightCoords, w.argb(), bubble, 0);
@@ -260,7 +260,7 @@ public class CompanionRenderer extends HumanoidMobRenderer<CompanionEntity, Comp
         Font font = getFont();
         poseStack.pushPose();
         poseStack.translate(0.0, state.boundingBoxHeight + 0.45f, 0.0);
-        poseStack.mulPose(camera.orientation);
+        ClientCompat.rotatePose(poseStack, camera.orientation);
         poseStack.scale(SUBTITLE_SCALE, -SUBTITLE_SCALE, SUBTITLE_SCALE);
 
         float[] widths = new float[words.length];
@@ -297,7 +297,7 @@ public class CompanionRenderer extends HumanoidMobRenderer<CompanionEntity, Comp
 
             poseStack.pushPose();
             poseStack.translate(cx, -bob, 0);
-            poseStack.mulPose(Axis.ZP.rotationDegrees(tilt + wobble));
+            ClientCompat.rotatePose(poseStack, Axis.ZP.rotationDegrees(tilt + wobble));
             poseStack.scale(scale, scale, 1f);
             collector.submitText(poseStack, -widths[i] / 2f, 0f, seq, false,
                     Font.DisplayMode.SEE_THROUGH, state.lightCoords, argb, 0xC814181E, 0);

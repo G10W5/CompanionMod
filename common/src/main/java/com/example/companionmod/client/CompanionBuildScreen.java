@@ -72,7 +72,7 @@ public class CompanionBuildScreen extends Screen {
         int bw = (iw - 4) / 2;
         int fy = py + panelH - 27;                  // one footer row, 7px pad at the bottom like the other panels
         this.addRenderableWidget(Button.builder(Component.literal("Back"), b -> {
-            if (this.minecraft != null) this.minecraft.setScreen(new CompanionRadialScreen());
+            ClientCompat.setScreen(this.minecraft, new CompanionRadialScreen());
         }).pos(ix, fy).size(bw, 20).build());
     }
 
@@ -92,7 +92,7 @@ public class CompanionBuildScreen extends Screen {
             return;
         }
         ClientVoice.send(BuildOp.ACTION, "", BuildOp.file(files.get(fileIndex)));
-        if (this.minecraft != null) this.minecraft.setScreen(null);
+        ClientCompat.setScreen(this.minecraft, null);
     }
 
     private record Designed(BuildSpec spec, boolean usedModel) {}
@@ -117,7 +117,7 @@ public class CompanionBuildScreen extends Screen {
             if (!d.usedModel() && mc.player != null) {
                 mc.player.sendSystemMessage(Component.literal("[Build] The AI model was unavailable, so I used a basic guess from your words."));
             }
-            if (mc.screen == this) mc.setScreen(null);
+            if (ClientCompat.screen(mc) == this) ClientCompat.setScreen(mc, null);
         }));
     }
 

@@ -63,11 +63,6 @@ public final class BuildSources {
         return !name.isBlank() && Files.isRegularFile(dir().resolve(name + ".nbt"));
     }
 
-    /** The older block-by-block JSON schematics handled by CompanionBuildGoal. */
-    public static boolean hasLegacyJson(String name) {
-        return !name.isBlank() && Files.isRegularFile(dir().resolve(name + ".json"));
-    }
-
     public static Loaded load(String type, String data) {
         return "file".equals(type) ? fromFile(data) : fromSpec(data);
     }

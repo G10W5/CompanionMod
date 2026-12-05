@@ -55,7 +55,7 @@ final class CompanionWorldContext {
                 .append(" pickupEnabled=").append(companion.isPickupEnabled())
                 .append(" farmUntil=").append(companion.farmUntil())
                 .append(" fishUntil=").append(companion.fishUntil())
-                .append(" build=").append(companion.buildSchematic())
+                .append(" build=").append(companion.blueprint().exists() ? companion.blueprint().describe() : "")
                 .append(" gameTime=").append(mc.level.getGameTime()).append('\n');
 
         out.append("Companion inventory:\n");

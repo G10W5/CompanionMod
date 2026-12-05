@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.skill;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.CompanionProtection;
 import com.example.companionmod.entity.actor.PlayerActor;
@@ -125,7 +126,7 @@ public class FarmSkill implements CompanionSkill {
         if (!(state.getBlock() instanceof CropBlock)) return SkillResult.running();
         if (!CompanionProtection.canModify(level, mob, pos)) return SkillResult.running();
         if (!PlayerActor.destroyBlock(level, mob, pos)) return SkillResult.running();
-        mob.swing(InteractionHand.MAIN_HAND);
+        McCompat.swing(mob, InteractionHand.MAIN_HAND);
         mob.collectNearbyItems();
         replant(level, mob, pos, state);
         harvested++;

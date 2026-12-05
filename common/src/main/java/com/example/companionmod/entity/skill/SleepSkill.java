@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.skill;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.CompanionProtection;
 import com.example.companionmod.entity.movement.MovementRules;
@@ -101,7 +102,7 @@ public class SleepSkill implements CompanionSkill {
 
         mob.getNavigation().stop();
         mob.companionLook().lookAt(MovementRules.LookPriority.ACTION, bedHead, 10);
-        mob.startSleeping(bedHead);
+        McCompat.startSleeping(mob, bedHead);
         return SkillResult.running();
     }
 

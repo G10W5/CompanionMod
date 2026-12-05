@@ -1,5 +1,6 @@
 package com.example.companionmod.client;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.voice.VoiceConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -10,7 +11,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -131,12 +131,11 @@ public final class CompanionRadialScreen extends Screen {
                 order("Come", "Teleport to me", "come", Items.ENDER_PEARL),
                 order("Patrol", "Walk a patrol ring", "patrol", Items.SPYGLASS),
                 order("Wander", "Roam nearby", "wander", Items.OAK_SAPLING),
-                order("Explore", "Explore the area", "explore", Items.MAP),
                 order("Dig Up", "Staircase to the surface", "surface", Items.LADDER))));
         e.add(sub("Behavior", "How to fight", Items.DIAMOND_SWORD, List.of(
                 order("Aggressive", "Attack nearby hostiles", "guard", Items.DIAMOND_SWORD),
                 order("Defensive", "Only fight back", "defensive", Items.SHIELD),
-                order("Passive", "Never start a fight", "passive", Items.WHITE_WOOL),
+                order("Passive", "Never start a fight", "passive", McCompat.itemOr("white_wool", Items.FEATHER)),
                 order("Attack", "Fight what I aim at", "attack", Items.IRON_SWORD))));
         e.add(sub("Work", "Items and mining", Items.CHEST, List.of(
                 order("Pick up", "Grab a dropped item", "pickup", Items.HOPPER),
@@ -154,7 +153,7 @@ public final class CompanionRadialScreen extends Screen {
                         () -> CompanionAutonomy.requestGoal("Decide something useful to do right now.")),
                 order("Continue", "Resume interrupted work", "continue", Items.CLOCK),
                 custom("Auto: " + (cfg.autonomyEnabled ? "ON" : "OFF"), "Act without being asked",
-                        cfg.autonomyEnabled ? Items.LIME_DYE : Items.GRAY_DYE, () -> {
+                        cfg.autonomyEnabled ? McCompat.itemOr("lime_dye", Items.EMERALD) : McCompat.itemOr("gray_dye", Items.COAL), () -> {
                             cfg.autonomyEnabled = !cfg.autonomyEnabled;
                             cfg.save(ClientVoice.configFile());
                             ClientVoice.send("autonomy", "", cfg.autonomyEnabled ? "on" : "off");
@@ -166,8 +165,7 @@ public final class CompanionRadialScreen extends Screen {
                 custom("Personalize", "Who your companion is", Items.NAME_TAG,
                         () -> open(new CompanionProfileScreen(cfg, ClientVoice.configFile(), this))),
                 custom("Settings", "Voice, memory, AI", Items.REDSTONE,
-                        () -> open(new CompanionSettingsScreen(cfg, ClientVoice.configFile()))),
-                order("Inventory", "Open its bag", "inventory", Items.CHEST))));
+                        () -> open(new CompanionSettingsScreen(cfg, ClientVoice.configFile()))))));
         return List.copyOf(e);
     }
 
@@ -180,7 +178,7 @@ public final class CompanionRadialScreen extends Screen {
     private static Entry custom(String label, String hint, Item icon, Runnable run) {
         return new Entry(label, hint, "", "", new ItemStack(icon), null, run);
     }
-    private void open(Screen s) { if (this.minecraft != null) this.minecraft.setScreen(s); }
+    private void open(Screen s) { ClientCompat.setScreen(this.minecraft, s); }
 
     // ------------------------------------------------------------------ rendering
 
@@ -271,7 +269,9 @@ public final class CompanionRadialScreen extends Screen {
         for (int i = frames.size() - 2; i >= 0; i--) crumb.append("  >  ").append(frames.get(i).title());
         if (!stack.isEmpty()) crumb.append("  >  ").append(currentTitle);
         g.centeredText(this.font, crumb.toString(), cx, cy - OUTER - POP - 14, fade(0xFFE0E0E0, alpha));
-        g.centeredText(this.font, "Hold R and release to pick  •  click  •  1-8 quick select  •  right-click back",
+        String keyName = ClientVoice.radialKey().getTranslatedKeyMessage().getString();
+        g.centeredText(this.font,
+                "Hold " + keyName + " and release to pick  •  click  •  1-8 quick select  •  right-click back",
                 cx, this.height - 20, fade(0xFFA0A0A0, alpha));
     }
 
@@ -279,7 +279,7 @@ public final class CompanionRadialScreen extends Screen {
 
     @Override
     public void tick() {
-        if (holdMode && !rDown()) {                            // released R: pick what is under the cursor
+        if (holdMode && !rDown()) {                            // released radial key: pick what is under the cursor
             holdMode = false;
             if (System.currentTimeMillis() - openedAt > 220 && hovered >= 0) activate(current.get(hovered));
         }
@@ -288,8 +288,8 @@ public final class CompanionRadialScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         holdMode = false;
-        if (event.button() == 1) { backOrClose(); return true; }
-        if (event.button() != 0) { onClose(); return true; }
+        if (ClientCompat.isRightClick(event.button())) { backOrClose(); return true; }
+        if (!ClientCompat.isLeftClick(event.button())) { onClose(); return true; }
         if (hovered >= 0) { activate(current.get(hovered)); return true; }
         if (lastDistance < INNER) backOrClose(); else onClose();
         return true;
@@ -297,16 +297,16 @@ public final class CompanionRadialScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        int k = event.key();
-        if (k == GLFW.GLFW_KEY_ESCAPE) { onClose(); return true; }
+        if (ClientCompat.isEscape(event)) { onClose(); return true; }
         if (ClientVoice.radialKey().matches(event)) {              // ignore key-repeat while the open key is still held
             if (!holdMode && System.currentTimeMillis() - openedAt > 300) onClose();
             return true;
         }
-        if (k == GLFW.GLFW_KEY_BACKSPACE) { backOrClose(); return true; }
-        if (k >= GLFW.GLFW_KEY_1 && k <= GLFW.GLFW_KEY_9 && k - GLFW.GLFW_KEY_1 < current.size()) {
+        if (ClientCompat.isBackspace(event)) { backOrClose(); return true; }
+        int digit = ClientCompat.digitSlotIndex(event);
+        if (digit >= 0 && digit < current.size()) {
             holdMode = false;
-            activate(current.get(k - GLFW.GLFW_KEY_1));
+            activate(current.get(digit));
             return true;
         }
         return super.keyPressed(event);
@@ -322,11 +322,11 @@ public final class CompanionRadialScreen extends Screen {
         }
         if (en.custom != null) {
             en.custom.run();
-            if (this.minecraft != null && this.minecraft.screen == this) this.minecraft.setScreen(null);
+            if (ClientCompat.screen(this.minecraft) == this) ClientCompat.setScreen(this.minecraft, null);
             return;
         }
         ClientVoice.send(en.action, "", en.target);
-        if (this.minecraft != null) this.minecraft.setScreen(null);
+        ClientCompat.setScreen(this.minecraft, null);
     }
 
     private void backOrClose() {

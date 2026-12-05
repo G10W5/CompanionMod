@@ -1,8 +1,8 @@
 package com.example.companionmod.entity;
 
 import com.example.companionmod.command.CompanionCommand;
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.actor.PlayerActor;
-import com.example.companionmod.entity.ai.CompanionBuildGoal;
 import com.example.companionmod.entity.ai.CompanionDoorAndGateGoal;
 import com.example.companionmod.entity.ai.CompanionFarmGoal;
 import com.example.companionmod.entity.ai.CompanionFollowGoal;
@@ -234,7 +234,6 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     // job state (time-boxed / schematic-driven behaviours)
     private long farmUntil, fishUntil, plantUntil;
     private String plantFilter = "";
-    private String buildSchematic = "";
     private int selectedHotbarSlot = 0;        // 0..8: held main-hand slot
     private int hotbarBeforeEating = -1;
     private int targetSinceTick;               // when the current automatic target was acquired
@@ -403,9 +402,8 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         goalSelector.addGoal(3, new com.example.companionmod.entity.ai.CompanionBlueprintGoal(this));   // beats farm/wander/patrol (4)
         goalSelector.addGoal(3, new CompanionPickupGoal(this));      // explicit "pick this up" pre-empts walking
         goalSelector.addGoal(4, new CompanionFarmGoal(this));
-        goalSelector.addGoal(4, new CompanionPlantGoal(this));        // time-boxed jobs (farm / fish / build)
+        goalSelector.addGoal(4, new CompanionPlantGoal(this));        // time-boxed jobs (farm / fish / plant)
         goalSelector.addGoal(4, new CompanionFishGoal(this));
-        goalSelector.addGoal(4, new CompanionBuildGoal(this));
         goalSelector.addGoal(4, new CompanionPatrolGoal(this));
         goalSelector.addGoal(4, new CompanionWanderGoal(this));
         goalSelector.addGoal(5, new CompanionFollowGoal(this, 1.1, 4.0, 2.0, 24.0));
@@ -603,9 +601,6 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     /** Called by work goals whenever they make real progress, so a timed AI plan step is not cut off mid-job. */
     public void noteMiningProgress() { planner.extendDeadline(tickCount, 600); }
     public long fishUntil() { return fishUntil; }
-    public String buildSchematic() { return buildSchematic; }
-    /** Clears the current build job (called by the build goal when it finishes). */
-    public void clearBuild() { buildSchematic = ""; }
 
     // ------------------------------------------------------------------ blueprint build job
 
@@ -685,7 +680,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         }
         switch (cmd) {
             case FOLLOW -> { clearSeekBlock(); clearActiveSkill(); if (isSleeping()) stopSleeping(); setMoveMode(MoveMode.FOLLOW); }
-            case STAY, WAIT -> { clearSeekBlock(); clearActiveSkill(); if (isSleeping()) stopSleeping(); setMoveMode(MoveMode.STAY); setAnchor(blockPosition()); getNavigation().stop(); }
+            case STAY -> { clearSeekBlock(); clearActiveSkill(); if (isSleeping()) stopSleeping(); setMoveMode(MoveMode.STAY); setAnchor(blockPosition()); getNavigation().stop(); }
             case SIT -> { clearSeekBlock(); clearActiveSkill(); if (isSleeping()) stopSleeping(); setMoveMode(MoveMode.SIT); getNavigation().stop(); setTarget(null); }
             case STAND -> { if (isSleeping()) stopSleeping(); if (isSitting()) setMoveMode(MoveMode.FOLLOW); }
             case PATROL -> {
@@ -696,14 +691,14 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 setAnchor(from == null ? blockPosition() : from.blockPosition());
                 setPatrolIndex(0);
             }
-            case WANDER, EXPLORE, SCOUT -> {
+            case WANDER -> {
                 clearSeekBlock();
                 clearActiveSkill();
                 if (isSleeping()) stopSleeping();
                 setMoveMode(MoveMode.WANDER);
                 setAnchor(from == null ? blockPosition() : from.blockPosition());
             }
-            case ATTACK, FIGHT, HUNT -> {
+            case ATTACK -> {
                 clearSeekBlock();
                 clearActiveSkill();
                 if (isSleeping()) stopSleeping();
@@ -713,7 +708,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 if (t == null) t = from == null ? null : pickAttackTarget(from);
                 if (t != null) { forcedTarget = t; forcedTargetUntil = tickCount + 600; setTarget(t); }
             }
-            case GUARD, DEFEND -> { if (isSitting()) setMoveMode(MoveMode.FOLLOW); setStance(Stance.GUARD); }
+            case GUARD -> { if (isSitting()) setMoveMode(MoveMode.FOLLOW); setStance(Stance.GUARD); }
             case DEFENSIVE -> { setStance(Stance.DEFENSIVE); forcedTarget = null; setTarget(null); }
             case PASSIVE -> { setStance(Stance.PASSIVE); forcedTarget = null; setTarget(null); getNavigation().stop(); }
             case COME -> {
@@ -743,7 +738,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                     }
                 }
             }
-            case RETREAT, FLEE -> {
+            case RETREAT -> {
                 clearSeekBlock();
                 clearActiveSkill();
                 if (isSleeping()) stopSleeping();
@@ -797,7 +792,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 setAnchor(blockPosition());
                 startSkill(new CraftSkill(target, 1));
             }
-            case SMELT, COOK -> {
+            case SMELT -> {
                 clearSeekBlock();
                 if (isSleeping()) stopSleeping();
                 setAnchor(blockPosition());
@@ -814,7 +809,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
             }
             // "pick up this bone" -> walk to the dropped item and store it. "collect wood" (a block, and nothing
             // matching is lying around) -> go mine it instead. Never opens the inventory.
-            case PICKUP, LOOT, TAKE -> {
+            case PICKUP -> {
                 clearActiveSkill();
                 if (isSleeping()) stopSleeping();
                 String filter = target == null ? "" : target.trim();
@@ -827,9 +822,9 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                     speak("Looking for " + prettyBlockId(id) + ".");
                 } else requestPickup(filter);
             }
-            case DROP, GIVE -> dropOneItem();
+            case DROP -> dropOneItem();
             // "find diamonds / coal" -> walk to the nearest matching block and mine it.
-            case SEEK_BLOCK, MINE, FIND, SEEK, SEARCH -> {
+            case SEEK_BLOCK -> {
                 clearActiveSkill();
                 if (isSleeping()) stopSleeping();
                 // Optional amount suffix from the Find & Mine screen: "iron_ore:12" -> mine 12 of them.
@@ -927,12 +922,14 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
                 clearActiveSkill();
                 if (isSleeping()) stopSleeping();
                 String raw = target == null ? "" : target.trim();
-                String name = raw.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_\\-]", "_");
-                if (raw.isEmpty()) speak("Build what? Describe it, or open Work > Build.");
-                else if (from != null && com.example.companionmod.world.BuildManager.startFromText(from, raw)) {
+                if (raw.isEmpty()) {
+                    speak("Build what? Describe it, or open Work > Build.");
+                } else if (from != null && com.example.companionmod.world.BuildManager.startFromText(from, raw)) {
                     clearSeekBlock();
                     speak("Let me plan that.");
-                } else { clearSeekBlock(); buildSchematic = name; setAnchor(blockPosition()); speak("Building " + name + "."); }
+                } else {
+                    speak("Open Work > Build or describe it while nearby so I can preview it.");
+                }
             }
             case REMEMBER, FORGET -> { /* handled client-side by CompanionMemory */ }
             default -> { }
@@ -967,7 +964,6 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         farmUntil = 0;
         plantUntil = 0;
         fishUntil = 0;
-        clearBuild();
         blueprint.pause();      // STOP pauses the build (blocks stay); "continue" resumes; /cbuild cancel discards
         forcedTarget = null;
         forcedTargetUntil = 0;
@@ -1932,11 +1928,9 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
     @Override
     public void tick() {
         super.tick();
-        // 26.1-CHECK: vanilla only advances the swing clock from Player.tick - LivingEntity.updateSwingTime has
-        // no mob caller - so a mob's attackAnim stays 0 and HumanoidModel.setupAttackAnimation early-returns
-        // (if attackTime <= 0): every swing() we broadcast arrived, but nothing ever played it. Players advance
-        // the clock every tick; do the same here, BEFORE the client early-out (the client is what renders it).
-        updateSwingTime();
+        // Advance the swing clock every tick BEFORE the client early-out so HumanoidModel animates swings.
+        // McCompat becomes a no-op on 26.3 where LivingEntity ticks SwingState natively.
+        McCompat.updateSwingTime(this);
         if (level().isClientSide()) return;
         if (!registryChecked || tickCount % 100 == 0) {
             registryChecked = true;
@@ -2154,7 +2148,6 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         else if (farmUntil > now) s = "Farming";
         else if (fishUntil > now) s = "Fishing";
         else if (blueprint.exists()) s = blueprint.describe();
-        else if (!buildSchematic.isBlank()) s = "Building";
         if (!s.equals(entityData.get(DATA_TASK))) entityData.set(DATA_TASK, s);
     }
 
@@ -2164,7 +2157,7 @@ public class CompanionEntity extends PathfinderMob implements com.example.compan
         if (loc == null) return false;
         return BuiltInRegistries.BLOCK.getOptional(loc).map(b -> {
             BlockState st = b.defaultBlockState();
-            return st.is(net.minecraft.tags.BlockTags.SAPLINGS) || st.is(net.minecraft.tags.BlockTags.FLOWERS)
+            return st.is(McCompat.SAPLINGS_TAG) || st.is(net.minecraft.tags.BlockTags.FLOWERS)
                     || st.is(net.minecraft.tags.BlockTags.CROPS);
         }).orElse(false);
     }

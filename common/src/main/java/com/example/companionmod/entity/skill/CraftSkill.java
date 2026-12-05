@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.skill;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.CompanionProtection;
 import com.example.companionmod.entity.actor.PlayerActor;
@@ -114,7 +115,7 @@ public class CraftSkill implements CompanionSkill {
 
         mob.storage().setChanged();
         mob.refreshEquipment();
-        mob.swing(InteractionHand.MAIN_HAND, true);
+        McCompat.swing(mob, InteractionHand.MAIN_HAND, true);
         level.playSound(null, mob.blockPosition(), SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.7f, 1.0f);
         return SkillResult.success("Crafted " + craftedTotal + " " + resultName);
     }

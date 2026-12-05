@@ -1,7 +1,6 @@
 package com.example.companionmod.block;
 
 import com.example.companionmod.world.ShrineSummoner;
-import com.mojang.serialization.MapCodec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
@@ -24,8 +23,6 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * The hitbox below follows the model in models/block/shrine_core.json.
  */
 public class CompanionShrineBlock extends Block {
-    public static final MapCodec<CompanionShrineBlock> CODEC = simpleCodec(CompanionShrineBlock::new);
-
     private static final VoxelShape SHAPE = Shapes.or(
             Block.box(1, 0, 1, 15, 2, 15),     // plinth
             Block.box(3, 2, 3, 13, 4, 13),     // step
@@ -34,9 +31,6 @@ public class CompanionShrineBlock extends Block {
             Block.box(6, 11, 6, 10, 15, 10));  // crystal + prongs (rounded up to one box)
 
     public CompanionShrineBlock(Properties properties) { super(properties); }
-
-    @Override
-    protected MapCodec<? extends Block> codec() { return CODEC; }
 
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {

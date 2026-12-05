@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.ai;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.actor.PlayerActor;
 import com.example.companionmod.entity.combat.CombatRules;
@@ -156,7 +157,7 @@ public class CompanionMeleeGoal extends Goal {
         if (attackCooldown <= 0
                 && targetDistSq <= PlayerActor.ENTITY_REACH_SQ
                 && companion.getSensing().hasLineOfSight(target)) {
-            companion.swing(InteractionHand.MAIN_HAND, true);
+            McCompat.swing(companion, InteractionHand.MAIN_HAND, true);
             if (companion.level() instanceof ServerLevel sl) {
                 companion.doHurtTarget(sl, target);
             }

@@ -35,7 +35,7 @@ processResources {
 
     var replaceProperties = [
             minecraft_version      : rootProject.minecraft_version,
-            minecraft_version_range: "[26.1.2,)",
+            minecraft_version_range: "[26.1.2,26.4)",
             neo_version            : rootProject.neoforge_version,
             mod_id                 : project.mod_id,
             mod_name               : "Companion Mod",

@@ -18,7 +18,7 @@ side = "BOTH"
 [[dependencies.companionmod]]
 modId = "minecraft"
 type = "required"
-versionRange = "[26.1.2,26.2)"
+versionRange = "[26.1.2,26.4)"
 ordering = "NONE"
 side = "BOTH"
 

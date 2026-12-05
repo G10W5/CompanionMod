@@ -37,7 +37,6 @@ import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
-import net.minecraft.world.level.block.entity.BedBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -196,7 +195,6 @@ public final class CompanionBrain {
                 || mob.hasExplicitActiveSkill()
                 || mob.mineTask().exists()
                 || mob.blueprint().exists()
-                || !mob.buildSchematic().isBlank()
                 || mob.isPickupRequested()
                 || mob.farmUntil() > now
                 || mob.plantUntil() > now
@@ -560,37 +558,28 @@ public final class CompanionBrain {
     }
 
     private BlockPos findFreeBedInLeash(ServerLevel level, BlockPos anchor) {
-        int minCx = (anchor.getX() - BrainRules.STAY_LEASH_BLOCKS) >> 4;
-        int maxCx = (anchor.getX() + BrainRules.STAY_LEASH_BLOCKS) >> 4;
-        int minCz = (anchor.getZ() - BrainRules.STAY_LEASH_BLOCKS) >> 4;
-        int maxCz = (anchor.getZ() + BrainRules.STAY_LEASH_BLOCKS) >> 4;
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
-        for (int cx = minCx; cx <= maxCx; cx++) {
-            for (int cz = minCz; cz <= maxCz; cz++) {
-                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
-                if (chunk == null) continue;
-                for (BlockEntity be : chunk.getBlockEntities().values()) {
-                    if (!(be instanceof BedBlockEntity)) continue;
-                    BlockPos pos = be.getBlockPos();
-                    if (!IdleLifeRules.targetInLeash(
-                            pos.getX(), pos.getY(), pos.getZ(),
-                            anchor.getX(), anchor.getY(), anchor.getZ(),
-                            BrainRules.STAY_LEASH_BLOCKS, 4)) {
-                        continue;
-                    }
-                    BlockState st = level.getBlockState(pos);
-                    if (!(st.getBlock() instanceof BedBlock)) continue;
-                    if (st.getValue(BedBlock.PART) != BedPart.HEAD) continue;
-                    if (st.getValue(BedBlock.OCCUPIED)) continue;
-                    if (!CompanionProtection.canModify(level, mob, pos)) continue;
-                    if (!hasNoMonstersNear(level, pos, 8)) continue;
-                    double d = mob.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
-                    if (d < bestDist) {
-                        bestDist = d;
-                        best = pos.immutable();
-                    }
-                }
+        for (BlockPos p : BlockPos.betweenClosed(
+                anchor.offset(-BrainRules.STAY_LEASH_BLOCKS, -4, -BrainRules.STAY_LEASH_BLOCKS),
+                anchor.offset(BrainRules.STAY_LEASH_BLOCKS, 4, BrainRules.STAY_LEASH_BLOCKS))) {
+            if (!IdleLifeRules.targetInLeash(
+                    p.getX(), p.getY(), p.getZ(),
+                    anchor.getX(), anchor.getY(), anchor.getZ(),
+                    BrainRules.STAY_LEASH_BLOCKS, 4)) {
+                continue;
+            }
+            if (!level.hasChunkAt(p)) continue;
+            BlockState st = level.getBlockState(p);
+            if (!(st.getBlock() instanceof BedBlock)) continue;
+            if (st.getValue(BedBlock.PART) != BedPart.HEAD) continue;
+            if (st.getValue(BedBlock.OCCUPIED)) continue;
+            if (!CompanionProtection.canModify(level, mob, p)) continue;
+            if (!hasNoMonstersNear(level, p, 8)) continue;
+            double d = mob.distanceToSqr(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5);
+            if (d < bestDist) {
+                bestDist = d;
+                best = p.immutable();
             }
         }
         return best;

@@ -157,8 +157,16 @@ public class PcmStreamSound extends AbstractSoundInstance {
         return true;                                           // started and handled; no fallback replay
     }
 
-    @Override
     public WeighedSoundEvents resolve(SoundManager manager) {
+        return resolvePcm();
+    }
+
+    /** 26.3 renamed SoundInstance.resolve(SoundManager) -> getOrResolve(SoundManager). */
+    public WeighedSoundEvents getOrResolve(SoundManager manager) {
+        return resolvePcm();
+    }
+
+    private WeighedSoundEvents resolvePcm() {
         // The engine needs a resolved event before it will play; provide our synthetic single sound.
         WeighedSoundEvents event = new WeighedSoundEvents(getIdentifier(), null);
         event.addSound(this.sound);

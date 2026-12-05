@@ -1,5 +1,6 @@
 package com.example.companionmod.entity.skill;
 
+import com.example.companionmod.compat.McCompat;
 import com.example.companionmod.entity.CompanionEntity;
 import com.example.companionmod.entity.CompanionProtection;
 import com.example.companionmod.entity.actor.PlayerActor;
@@ -119,7 +120,7 @@ public class PlantSkill implements CompanionSkill {
         for (int i = 0; i < CompanionEntity.INV_SIZE; i++) {
             ItemStack s = mob.storage().getItem(i);
             if (s.isEmpty() || !(s.getItem() instanceof BlockItem bi)) continue;
-            if (!bi.getBlock().defaultBlockState().is(BlockTags.SAPLINGS)) continue;
+            if (!bi.getBlock().defaultBlockState().is(McCompat.SAPLINGS_TAG)) continue;
             if (f.isBlank() || BuiltInRegistries.ITEM.getKey(s.getItem()).getPath().contains(f)) return i;
         }
         return -1;
@@ -148,7 +149,7 @@ public class PlantSkill implements CompanionSkill {
             for (int dz = -2; dz <= 2; dz++) {
                 for (int dy = 0; dy <= 1; dy++) {
                     BlockState n = level.getBlockState(p.offset(dx, dy, dz));
-                    if (n.is(BlockTags.SAPLINGS) || n.is(BlockTags.LOGS)) return false;
+                    if (n.is(McCompat.SAPLINGS_TAG) || n.is(BlockTags.LOGS)) return false;
                 }
             }
         }

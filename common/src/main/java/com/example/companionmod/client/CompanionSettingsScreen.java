@@ -5,7 +5,6 @@ import com.example.companionmod.voice.LevelMeter;
 import com.example.companionmod.voice.MicCapture;
 import com.example.companionmod.voice.OllamaCatalog;
 import com.example.companionmod.voice.VoiceConfig;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -18,7 +17,6 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -160,20 +158,18 @@ public class CompanionSettingsScreen extends Screen {
         });
         y += ROW;
 
-        // 26.1-CHECK: CycleButton.builder signature (copied unchanged from the old screen)
+        boolean hasGender = com.example.companionmod.voice.FemaleGenderCompat.isPresent();
         this.addRenderableWidget(CycleButton.<String>builder(CompanionSettingsScreen::bodyName, config.companionBody == null ? "auto" : config.companionBody)
                 .withValues("auto", "slim", "classic")
-                .create(lx, y, colW - 24, 20, Component.literal("Body Type"), (b, v) -> config.companionBody = v));
-        if (com.example.companionmod.voice.FemaleGenderCompat.isPresent()) {   // only meaningful with Wildfire's mod
+                .create(lx, y, hasGender ? iw - 24 : iw, 20, Component.literal("Body Type"), (b, v) -> config.companionBody = v));
+        if (hasGender) {   // only meaningful with Wildfire's mod
             femButton = Button.builder(Component.empty(), b -> {
                 feminine = !feminine;
                 updateFemButton();
-            }).pos(lx + colW - 20, y).size(20, 20).build();
+            }).pos(lx + iw - 20, y).size(20, 20).build();
             updateFemButton();
             this.addRenderableWidget(femButton);
         }
-        this.addRenderableWidget(new Slider(rx, y, colW, "Think Every", 15, 180, config.autonomyIntervalSeconds, 0, "s",
-                v -> config.autonomyIntervalSeconds = Math.round(v)));
     }
 
     /** Empty host = the built-in localhost Ollama default; anything else leaves this machine (settings warn). */
@@ -187,8 +183,8 @@ public class CompanionSettingsScreen extends Screen {
     private void updateFemButton() {
         if (femButton == null) return;                          // hidden when Wildfire's mod is not installed
         femButton.setMessage(feminine
-                ? Component.literal("\u25CF").withStyle(ChatFormatting.LIGHT_PURPLE)
-                : Component.literal("\u25CB").withStyle(ChatFormatting.GRAY));
+                ? Component.literal("\u25CF").withStyle(s -> s.withColor(0xFF55FF))
+                : Component.literal("\u25CB").withStyle(s -> s.withColor(0xAAAAAA)));
         femButton.setTooltip(Tooltip.create(Component.literal(feminine ? "Feminine: On" : "Feminine: Off")));
     }
 
@@ -309,7 +305,7 @@ public class CompanionSettingsScreen extends Screen {
 
     private void nav(int x, int y, int w, String label, Supplier<Screen> target) {
         this.addRenderableWidget(Button.builder(Component.literal(label), b -> {
-            if (this.minecraft != null) this.minecraft.setScreen(target.get());
+            ClientCompat.setScreen(this.minecraft, target.get());
         }).pos(x, y).size(w, 20).build());
     }
 
@@ -472,14 +468,13 @@ public class CompanionSettingsScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        int k = event.key();
         for (Dropdown d : editables) {
             if (!d.editing) continue;
-            if (k == GLFW.GLFW_KEY_ESCAPE) { cancelEdit(d); return true; }
-            if (k == GLFW.GLFW_KEY_ENTER || k == GLFW.GLFW_KEY_KP_ENTER) { commitEdit(d); return true; }
+            if (ClientCompat.isEscape(event)) { cancelEdit(d); return true; }
+            if (ClientCompat.isEnter(event)) { commitEdit(d); return true; }
         }
-        if (k == GLFW.GLFW_KEY_ESCAPE && dropdowns.escape()) return true;
-        if ((k == GLFW.GLFW_KEY_ENTER || k == GLFW.GLFW_KEY_KP_ENTER) && hostBox != null && hostBox.isFocused()) {
+        if (ClientCompat.isEscape(event) && dropdowns.escape()) return true;
+        if (ClientCompat.isEnter(event) && hostBox != null && hostBox.isFocused()) {
             reloadCatalog();
             return true;
         }
@@ -490,7 +485,7 @@ public class CompanionSettingsScreen extends Screen {
 
     @Override
     public void onClose() {
-        if (this.minecraft != null) this.minecraft.setScreen(parent);
+        ClientCompat.setScreen(this.minecraft, parent);
     }
 
     /** Runs on Done, Esc and when a sub-screen opens: persist and push changes to the server. */

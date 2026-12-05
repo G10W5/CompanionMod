@@ -11,7 +11,6 @@ import com.example.companionmod.voice.SpeechPlayer;
 import com.example.companionmod.voice.VoiceConfig;
 import com.example.companionmod.voice.VoiceReply;
 import com.example.companionmod.voice.VoiceState;
-import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -26,7 +25,6 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
-import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -88,24 +86,23 @@ public final class ClientVoice {
 
     public static KeyMapping talkKey() {
         if (talkKey == null) {
-            // 26.1-CHECK: KeyMapping needs a Category since 1.21.9
-            talkKey = new KeyMapping("key.companionmod.talk", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, category());
+            talkKey = ClientCompat.newKeyMapping("key.companionmod.talk", ClientCompat.KEY_V, category());
         }
         return talkKey;
     }
 
-    /** Opens the radial wheel (was hardcoded GLFW_KEY_R). Registered + rebindable in Controls. */
+    /** Opens the radial wheel. Registered + rebindable in Controls. */
     public static KeyMapping radialKey() {
         if (radialKey == null) {
-            radialKey = new KeyMapping("key.companionmod.radial", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, category());
+            radialKey = ClientCompat.newKeyMapping("key.companionmod.radial", ClientCompat.KEY_R, category());
         }
         return radialKey;
     }
 
-    /** Opens the settings screen (was hardcoded GLFW_KEY_O). Registered + rebindable in Controls. */
+    /** Opens the settings screen. Registered + rebindable in Controls. */
     public static KeyMapping settingsKey() {
         if (settingsKey == null) {
-            settingsKey = new KeyMapping("key.companionmod.settings", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, category());
+            settingsKey = ClientCompat.newKeyMapping("key.companionmod.settings", ClientCompat.KEY_O, category());
         }
         return settingsKey;
     }
@@ -148,7 +145,7 @@ public final class ClientVoice {
             return;
         }
         if (controller == null) init(mc);
-        boolean down = mc.screen == null && talkKey().isDown();       // typing "v" in chat must not open the mic
+        boolean down = ClientCompat.screen(mc) == null && talkKey().isDown();       // typing "v" in chat must not open the mic
         if (down && wasDown && controller.state() == VoiceState.LISTENING
                 && controller.listeningMillis() > cfg.maxRecordSeconds * 1000L) {
             controller.onRelease();             // recording cap reached: send what we have (release and press again to talk more)
@@ -180,13 +177,13 @@ public final class ClientVoice {
             }
         }
 
-        if (mc.screen == null) {
-            boolean radial = radialKey().isDown();                    // 26.1: real KeyMapping, rebindable in Controls
-            if (radial && !radialWasDown && companion != null) mc.setScreen(new CompanionRadialScreen());
+        if (ClientCompat.screen(mc) == null) {
+            boolean radial = radialKey().isDown();                    // real KeyMapping, rebindable in Controls
+            if (radial && !radialWasDown && companion != null) ClientCompat.setScreen(mc, new CompanionRadialScreen());
             radialWasDown = radial;
 
             boolean settings = settingsKey().isDown();
-            if (settings && !settingsWasDown) mc.setScreen(new CompanionSettingsScreen(config(), configFile()));
+            if (settings && !settingsWasDown) ClientCompat.setScreen(mc, new CompanionSettingsScreen(config(), configFile()));
             settingsWasDown = settings;
         } else {
             radialWasDown = true;       // don't re-open as soon as the screen closes
@@ -354,13 +351,14 @@ public final class ClientVoice {
     /** Words that must appear in what the player said for the command to be real. Null = always allowed. */
     private static String[] hints(CompanionCommand c) {
         return switch (c) {
-            case NONE, FOLLOW, STAY, SIT, STAND, GUARD, DEFENSIVE, PASSIVE, DEFEND, STOP, CONTINUE,
-                    INVENTORY, SET_NAME, SET_SKIN, FEMININE, MASCULINE, REMEMBER, FORGET, REVIVE, PLAN, WAIT -> null;
-            case ATTACK -> new String[]{"attack", "kill", "fight", "hit", "smash", "destroy", "creeper", "zombie",
+            case NONE, FOLLOW, STAY, SIT, STAND, GUARD, DEFENSIVE, PASSIVE, STOP, CONTINUE,
+                    INVENTORY, SET_NAME, SET_SKIN, FEMININE, MASCULINE, REMEMBER, FORGET, REVIVE,
+                    PLAN, CHUNKS, AUTONOMY -> null;
+            case ATTACK -> new String[]{"attack", "kill", "fight", "fighting", "combat", "hunt", "hunting",
+                    "stalk", "chase", "hit", "smash", "destroy", "creeper", "zombie",
                     "skeleton", "spider", "enderman", "witch", "slime", "enemy", "monster", "mob", "pillager",
                     "ravager", "boss", "dragon", "wither"};
             case COME -> new String[]{"come", "here", "teleport", "to me"};
-            case MINE -> new String[]{"mine", "dig", "break", "chop"};
             case BUILD -> new String[]{"build", "construct", "place", "house", "wall", "tower", "bridge", "schematic"};
             case FARM -> new String[]{"farm", "harvest", "crops", "plant", "wheat", "carrot", "potato", "pumpkin", "melon"};
             case PLANT -> new String[]{"plant", "replant", "sapling", "saplings", "tree", "trees", "forest", "propagule"};
@@ -369,40 +367,18 @@ public final class ClientVoice {
             case HEAL -> new String[]{"heal", "healing", "health", "bandage"};
             case EQUIP -> new String[]{"equip", "wear", "switch", "pickaxe", "axe", "sword", "shovel", "hoe",
                     "tool", "weapon", "armor", "armour"};
-            case TRADE -> new String[]{"trade", "barter", "villager", "merchant", "buy", "sell"};
-            case LOOT -> new String[]{"loot", "collect", "gather", "sweep"};
-            case WANDER -> new String[]{"wander", "roam", "walk around"};
-            case EXPLORE -> new String[]{"explore", "exploration", "check out", "go look"};
-            case RETREAT -> new String[]{"retreat", "run away", "escape", "fall back"};
-            case SNEAK -> new String[]{"sneak", "stealth", "sneaking"};
-            case JUMP -> new String[]{"jump", "leap"};
-            case DANCE -> new String[]{"dance", "celebrate", "party"};
+            case WANDER -> new String[]{"wander", "roam", "walk around", "explore", "exploration", "check out", "go look"};
+            case RETREAT -> new String[]{"retreat", "run away", "escape", "fall back", "flee", "fleeing"};
             case SLEEP -> new String[]{"sleep", "nap", "bed"};
             case WAKE -> new String[]{"wake", "awake", "wake up"};
-            case GIVE -> new String[]{"give", "hand over", "hand me"};
-            case TAKE -> new String[]{"take", "grab", "hold"};
-            case DROP -> new String[]{"drop", "throw", "toss"};
-            case PICKUP -> new String[]{"pick up", "pickup", "grab", "collect"};
-            case OPEN -> new String[]{"open"};
-            case CLOSE -> new String[]{"close", "shut"};
+            case DROP -> new String[]{"drop", "throw", "toss", "give", "hand over", "hand me"};
+            case PICKUP -> new String[]{"pick up", "pickup", "grab", "collect", "loot", "sweep", "take", "hold"};
             case CRAFT -> new String[]{"craft", "crafting", "recipe", "make"};
-            case SMELT -> new String[]{"smelt", "smelting", "furnace"};
-            case BREW -> new String[]{"brew", "brewing", "potion"};
-            case ENCHANT -> new String[]{"enchant", "enchanting", "enchantment"};
+            case SMELT -> new String[]{"smelt", "smelting", "furnace", "cook", "cooking", "food", "eat"};
             case FISH -> new String[]{"fish", "fishing", "catch fish", "rod"};
-            case COOK -> new String[]{"cook", "cooking", "food", "eat"};
-            case FIGHT -> new String[]{"fight", "fighting", "combat"};
-            case FLEE -> new String[]{"flee", "fleeing", "run away"};
-            case HIDE -> new String[]{"hide", "hiding", "conceal"};
-            case SEEK -> new String[]{"seek", "look for"};
-            case FIND -> new String[]{"find", "locate"};
-            case SEARCH -> new String[]{"search", "scan"};
-            case SEEK_BLOCK -> new String[]{"mine", "dig", "find", "seek", "search", "look for", "get",
-                    "collect", "gather", "wood", "log", "stone", "ore", "diamond", "coal", "iron", "gold",
-                    "dirt", "sand", "gravel", "clay", "brick", "block", "plank", "chop"};
-            case TRACK -> new String[]{"track", "tracks", "trail"};
-            case HUNT -> new String[]{"hunt", "hunting", "stalk", "chase"};
-            default -> null;
+            case SEEK_BLOCK -> new String[]{"mine", "dig", "break", "harvest", "find", "locate", "seek", "search",
+                    "scan", "look for", "get", "collect", "gather", "wood", "log", "stone", "ore", "diamond",
+                    "coal", "iron", "gold", "dirt", "sand", "gravel", "clay", "brick", "block", "plank", "chop"};
         };
     }
 
@@ -463,7 +439,7 @@ public final class ClientVoice {
 
     /** Holding right click (interact, like doors) on a downed companion sends revive pulses to the server. */
     private static void handleReviveInput(Minecraft mc, CompanionEntity companion) {
-        if (!companion.isInjured() || companion.isDeadOrDying() || mc.screen != null || mc.player == null) return;
+        if (!companion.isInjured() || companion.isDeadOrDying() || ClientCompat.screen(mc) != null || mc.player == null) return;
         boolean holdingUse = mc.options.keyUse.isDown();
         boolean onIt = mc.crosshairPickEntity == companion || mc.player.distanceToSqr(companion) <= 9.0;
         if (holdingUse && onIt && System.currentTimeMillis() - lastReviveSend > 200) {
